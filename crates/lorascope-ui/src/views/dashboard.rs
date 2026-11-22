@@ -1,10 +1,12 @@
-use egui::{RichText, Ui};
+// DashboardView — stat_tile row + device cards
+
+use crate::theme::Theme;
+use crate::widgets::{card, kv_row, section_header, stat_tile, status_pill, Status};
+use egui::{Grid, RichText, Ui};
 use lorascope_analytics::PacketStats;
 use lorascope_domain::prelude::*;
 
-use crate::components::{Badge, BadgeKind, Card, MetricTile};
 use crate::navigation::NavigationSection;
-use crate::theme::Theme;
 
 pub struct DashboardView;
 
@@ -16,171 +18,151 @@ impl DashboardView {
         virtual_time_str: &str,
         nav_target: &mut NavigationSection,
     ) {
+        let p = Theme::p();
         ui.vertical(|ui| {
+            // Page header
             ui.add_space(8.0);
-
-            // Dashboard Header
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Laboratory Overview").size(18.0).strong().color(Theme::TEXT_PRIMARY));
-                        Badge::show(ui, "Simulation Mode", BadgeKind::Info);
-                    });
-                    ui.label(
-                        RichText::new(format!("Virtual Clock: {} • Project: LoRa Lab Alpha", virtual_time_str))
-                            .size(11.0)
-                            .color(Theme::TEXT_MUTED),
-                    );
-                });
-
+                ui.label(
+                    RichText::new("Dashboard")
+                        .size(20.0)
+                        .strong()
+                        .color(p.text_primary),
+                );
+                status_pill(ui, "Simulation", Status::Accent);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(RichText::new("⚡ Simulator Controls").strong().color(Theme::ACCENT_CYAN)).clicked() {
-                        *nav_target = NavigationSection::Simulator;
-                    }
-                    if ui.button(RichText::new("🕸️ Topology Canvas").color(Theme::TEXT_PRIMARY)).clicked() {
+                    if crate::widgets::secondary_button(ui, "Topology").clicked() {
                         *nav_target = NavigationSection::Topology;
                     }
+                    if crate::widgets::secondary_button(ui, "Simulator").clicked() {
+                        *nav_target = NavigationSection::Simulator;
+                    }
                 });
             });
+            ui.label(
+                RichText::new(format!("Virtual Clock: {}  ·  Star Topology", virtual_time_str))
+                    .size(12.0)
+                    .color(p.text_secondary),
+            );
 
-            ui.add_space(6.0);
-            ui.separator();
-            ui.add_space(10.0);
+            ui.add_space(24.0);
 
-            // Hero Metric Tiles (4-column responsive grid)
+            // Stat tile row
             ui.columns(4, |cols| {
-                // Metric 1: Nodes
-                MetricTile::show(
+                stat_tile(
                     &mut cols[0],
-                    "Network Nodes",
+                    "Nodes",
                     &format!("{}", topology.nodes.len()),
-                    "1 Gateway • Star Topology",
-                    Theme::ACCENT_CYAN,
-                    None,
+                    Some("1 Gateway · Star"),
                 );
-
-                // Metric 2: Transmissions
-                MetricTile::show(
+                stat_tile(
                     &mut cols[1],
-                    "Captured Packets",
+                    "Packets Sent",
                     &format!("{}", stats.total_transmitted),
-                    &format!("{} Delivered • {} Lost", stats.total_received, stats.total_lost),
-                    Theme::TEXT_PRIMARY,
-                    None,
+                    Some(&format!("{} delivered · {} lost", stats.total_received, stats.total_lost)),
                 );
-
-                // Metric 3: Packet Delivery Ratio (PDR)
-                let pdr = stats.delivery_ratio;
-                let pdr_color = if pdr >= 0.9 {
-                    Theme::ACCENT_GREEN
-                } else if pdr >= 0.7 {
-                    Theme::ACCENT_AMBER
-                } else {
-                    Theme::ACCENT_RED
-                };
-
-                MetricTile::show(
+                let pdr_pct = format!("{:.1}%", stats.delivery_ratio * 100.0);
+                stat_tile(
                     &mut cols[2],
-                    "Delivery Ratio (PDR)",
-                    &format!("{:.1}%", pdr * 100.0),
-                    if stats.total_transmitted > 0 { "Channel QoS: Optimal" } else { "Awaiting traffic..." },
-                    pdr_color,
-                    Some(pdr as f32),
+                    "PDR",
+                    &pdr_pct,
+                    if stats.total_transmitted > 0 { Some("Packet Delivery Ratio") } else { Some("Awaiting traffic") },
                 );
-
-                // Metric 4: Latency & Airtime
-                MetricTile::show(
+                stat_tile(
                     &mut cols[3],
-                    "Average Latency",
-                    &format!("{:.1} ms", stats.average_latency_ms),
-                    &format!("Airtime Used: {:.1} ms", stats.total_airtime_ms),
-                    Theme::ACCENT_PURPLE,
-                    None,
+                    "Avg Latency",
+                    &format!("{:.1}ms", stats.average_latency_ms),
+                    Some(&format!("Airtime: {:.1}ms total", stats.total_airtime_ms)),
                 );
             });
 
-            ui.add_space(14.0);
+            ui.add_space(16.0);
 
-            // Two-column section: Active Star Network Nodes & Operational Status
+            // Two-column detail cards
             ui.columns(2, |cols| {
-                Card::show(&mut cols[0], "Star Network Devices", "📡", Some(Theme::ACCENT_CYAN), |ui| {
+                // Network summary card
+                card(&mut cols[0], |ui| {
+                    section_header(ui, "", "Network Summary", Some("Device overview"));
+
+                    // Gateway
                     if let Some(gw) = topology.coordinator() {
                         ui.horizontal(|ui| {
-                            Badge::dot(ui, "Coordinator", BadgeKind::Info);
-                            ui.label(RichText::new(&gw.name).strong().color(Theme::TEXT_PRIMARY));
-                            ui.label(RichText::new(format!("(ID: {})", gw.id.0)).color(Theme::TEXT_MUTED));
+                            status_pill(ui, "Gateway", Status::Accent);
+                            ui.label(RichText::new(&gw.name).size(13.0).strong().color(p.text_primary));
                         });
-                        ui.add_space(2.0);
                         ui.label(
                             RichText::new(format!(
-                                "Freq: {:.1} MHz • Bandwidth: {} kHz • Spreading Factor: SF{} • Power: {} dBm",
+                                "Freq {:.1} MHz · BW {} kHz · SF{} · {} dBm",
                                 gw.radio_config.frequency_hz as f64 / 1_000_000.0,
                                 gw.radio_config.bandwidth.in_khz(),
                                 gw.radio_config.spreading_factor.value(),
-                                gw.tx_power_dbm
+                                gw.tx_power_dbm,
                             ))
-                            .size(10.5)
-                            .color(Theme::TEXT_SECONDARY),
+                            .size(12.0)
+                            .color(p.text_secondary),
                         );
                     }
 
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("CONNECTED END NODES:").size(10.0).strong().color(Theme::TEXT_MUTED));
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new("END NODES")
+                            .size(11.0)
+                            .strong()
+                            .color(p.text_disabled),
+                    );
                     ui.add_space(4.0);
 
                     for end_node in topology.end_nodes() {
                         ui.horizontal(|ui| {
-                            let (badge_text, kind) = match end_node.status {
-                                NodeStatus::Active => ("Active", BadgeKind::Success),
-                                NodeStatus::Sleeping => ("Sleeping", BadgeKind::Warning),
-                                NodeStatus::Offline => ("Offline", BadgeKind::Error),
+                            let (st_text, st) = match end_node.status {
+                                NodeStatus::Active  => ("Active",   Status::Ok),
+                                NodeStatus::Sleeping=> ("Sleeping", Status::Warn),
+                                NodeStatus::Offline => ("Offline",  Status::Err),
                             };
-                            Badge::dot(ui, badge_text, kind);
-
-                            ui.label(RichText::new(&end_node.name).strong().size(11.5));
-                            ui.label(RichText::new(format!("Tx: {:.1}s (±{:.1}s)", end_node.tx_interval_secs, end_node.tx_jitter_secs)).size(10.5).color(Theme::TEXT_MUTED));
-                            ui.label(RichText::new(format!("Loss: {:.0}%", end_node.packet_loss_rate * 100.0)).size(10.5).color(Theme::TEXT_SECONDARY));
-
+                            status_pill(ui, st_text, st);
+                            ui.label(RichText::new(&end_node.name).size(13.0).strong());
+                            ui.label(
+                                RichText::new(format!(
+                                    "Tx {:.1}s ± {:.1}s · Loss {:.0}%",
+                                    end_node.tx_interval_secs,
+                                    end_node.tx_jitter_secs,
+                                    end_node.packet_loss_rate * 100.0,
+                                ))
+                                .size(12.0)
+                                .color(p.text_secondary),
+                            );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(format!("Sent: {}", end_node.packets_sent)).size(10.5).color(Theme::ACCENT_CYAN));
+                                ui.label(
+                                    RichText::new(format!("{} tx", end_node.packets_sent))
+                                        .size(12.0)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(p.accent),
+                                );
                             });
                         });
-                        ui.add_space(2.0);
+                        ui.add_space(4.0);
                     }
                 });
 
-                Card::show(&mut cols[1], "LoRa Physical Layer Telemetry", "⚡", Some(Theme::ACCENT_AMBER), |ui| {
+                // LoRa physical layer card
+                card(&mut cols[1], |ui| {
+                    section_header(ui, "", "LoRa Physical Layer", Some("SX126x/SX127x parameters"));
+
+                    Grid::new("lora_telemetry_grid")
+                        .num_columns(2)
+                        .spacing([16.0, 8.0])
+                        .show(ui, |ui| {
+                            kv_row(ui, "Airtime Model",     "Deterministic formula");
+                            kv_row(ui, "Spreading",         "SF7–SF12 quasi-orthogonal");
+                            kv_row(ui, "Channel Propagation","Log-distance + fading");
+                            kv_row(ui, "Hardware Safety",   "Wio-E5 sandboxed");
+                        });
+
+                    ui.add_space(12.0);
                     ui.label(
-                        RichText::new("Semtech SX126x/SX127x Modulation Parameters:")
-                            .size(11.0)
-                            .strong()
-                            .color(Theme::TEXT_SECONDARY),
-                    );
-                    ui.add_space(6.0);
-
-                    egui::Grid::new("lora_telemetry_grid").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
-                        ui.label("Airtime Calculation:");
-                        ui.label(RichText::new("Deterministic formula (Preamble + Payload symbols)").color(Theme::ACCENT_GREEN));
-                        ui.end_row();
-
-                        ui.label("Orthogonal Spreading:");
-                        ui.label(RichText::new("SF7 to SF12 quasi-orthogonality enabled").color(Theme::TEXT_PRIMARY));
-                        ui.end_row();
-
-                        ui.label("Channel Propagation:");
-                        ui.label(RichText::new("Log-distance path loss + randomized Rayleigh/shadow fading").color(Theme::TEXT_PRIMARY));
-                        ui.end_row();
-
-                        ui.label("Hardware Safety:");
-                        ui.label(RichText::new("Wio-E5 serial commands sandboxed under Safety Policy").color(Theme::ACCENT_CYAN));
-                        ui.end_row();
-                    });
-
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("Tip: Click 'Topology Canvas' above to inspect live animated transmissions or drag nodes around.")
-                            .size(10.5)
-                            .color(Theme::TEXT_MUTED),
+                        RichText::new("Open the Topology Canvas for live animated transmissions and node dragging.")
+                            .size(12.0)
+                            .color(p.text_secondary),
                     );
                 });
             });

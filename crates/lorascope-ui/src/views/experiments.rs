@@ -1,9 +1,10 @@
+// ExperimentsView — save/load experiments to/from SQLite
+
+use crate::theme::Theme;
+use crate::widgets::{card, primary_button, secondary_button, section_header, status_pill, Status};
 use egui::{RichText, Ui};
 use lorascope_domain::prelude::*;
 use uuid::Uuid;
-
-use crate::components::{Badge, BadgeKind, Card};
-use crate::theme::Theme;
 
 pub struct ExperimentsView;
 
@@ -16,91 +17,116 @@ impl ExperimentsView {
         current_exp_name: &mut String,
         current_exp_desc: &mut String,
     ) {
+        let p = Theme::p();
         ui.vertical(|ui| {
-            ui.add_space(4.0);
+            // Page header
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Experiment Management & History").size(16.0).strong().color(Theme::TEXT_PRIMARY));
-                Badge::show(ui, "SQLite Persistence", BadgeKind::Success);
-
+                ui.label(
+                    RichText::new("Experiments")
+                        .size(20.0)
+                        .strong()
+                        .color(p.text_primary),
+                );
+                status_pill(ui, "SQLite", Status::Ok);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(RichText::new("💾 Save Current Experiment").color(Theme::ACCENT_CYAN).strong()).clicked() {
+                    if primary_button(ui, "Save Current").clicked() {
                         *on_save_new = true;
                     }
                 });
             });
-            ui.separator();
-            ui.add_space(8.0);
+            ui.add_space(24.0);
 
-            // Save experiment dialog/form
+            // Save dialog
             if *on_save_new {
-                Card::show(ui, "Save Active Experiment Run", "💾", Some(Theme::ACCENT_CYAN), |ui| {
-                    ui.label(
-                        RichText::new("Snapshots the current topology, network configuration, and captured packet logs to SQLite.")
-                            .size(10.5)
-                            .color(Theme::TEXT_MUTED),
+                card(ui, |ui| {
+                    section_header(
+                        ui,
+                        "",
+                        "Save Active Run",
+                        Some("Persist topology + packet logs"),
                     );
-                    ui.add_space(8.0);
-
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Name:").strong());
+                        ui.label(RichText::new("Name").size(13.0).color(p.text_secondary));
                         ui.add(egui::TextEdit::singleline(current_exp_name).desired_width(180.0));
-                        ui.label(RichText::new("Description:").strong());
-                        ui.add(egui::TextEdit::singleline(current_exp_desc).desired_width(260.0));
-
-                        if ui.button(RichText::new("Commit to SQLite").color(Theme::ACCENT_CYAN).strong()).clicked() {
+                        ui.label(
+                            RichText::new("Description")
+                                .size(13.0)
+                                .color(p.text_secondary),
+                        );
+                        ui.add(egui::TextEdit::singleline(current_exp_desc).desired_width(240.0));
+                        if primary_button(ui, "Commit").clicked() {
                             *on_save_new = false;
                         }
-                        if ui.button("Cancel").clicked() {
+                        if secondary_button(ui, "Cancel").clicked() {
                             *on_save_new = false;
                         }
                     });
                 });
-                ui.add_space(10.0);
+                ui.add_space(12.0);
             }
 
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("PERSISTED EXPERIMENTS").size(10.5).strong().color(Theme::TEXT_MUTED));
-                ui.label(RichText::new(format!("({} records)", experiments.len())).size(10.0).color(Theme::TEXT_MUTED));
-            });
-            ui.add_space(4.0);
+            // Experiment list
+            ui.label(
+                RichText::new(format!("SAVED EXPERIMENTS  {}", experiments.len()))
+                    .size(11.0)
+                    .strong()
+                    .color(p.text_disabled),
+            );
+            ui.add_space(8.0);
 
             if experiments.is_empty() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(40.0);
-                    ui.label(RichText::new("No saved experiments found in SQLite database.").color(Theme::TEXT_MUTED));
                     ui.label(
-                        RichText::new("Run a simulation and click 'Save Current Experiment' above to record results.")
-                            .size(11.0)
-                            .color(Theme::TEXT_MUTED),
+                        RichText::new("No experiments saved yet. Run a simulation and save it.")
+                            .size(13.0)
+                            .color(p.text_secondary),
                     );
                 });
             } else {
                 for exp in experiments {
-                    Card::show(ui, &exp.name, "🧪", Some(Theme::BORDER_COLOR), |ui| {
+                    card(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(RichText::new(&exp.description).size(11.5).color(Theme::TEXT_SECONDARY));
-                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(&exp.name)
+                                        .size(14.0)
+                                        .strong()
+                                        .color(p.text_primary),
+                                );
+                                ui.label(
+                                    RichText::new(&exp.description)
+                                        .size(12.0)
+                                        .color(p.text_secondary),
+                                );
                                 ui.horizontal(|ui| {
-                                    Badge::dot(ui, format!("{:?}", exp.source_type), BadgeKind::Info);
+                                    status_pill(
+                                        ui,
+                                        &format!("{:?}", exp.source_type),
+                                        Status::Accent,
+                                    );
                                     ui.label(
                                         RichText::new(format!(
-                                            "Seed: {} • Total Packets: {} • Delivery Ratio: {:.1}%",
+                                            "Seed: {} · Packets: {} · PDR: {:.1}%",
                                             exp.seed,
                                             exp.total_packets,
-                                            exp.packet_delivery_ratio() * 100.0
+                                            exp.packet_delivery_ratio() * 100.0,
                                         ))
-                                        .size(10.5)
-                                        .color(Theme::TEXT_MUTED),
+                                        .size(12.0)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(p.text_secondary),
                                     );
                                 });
                             });
-
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button(RichText::new("📂 Load Experiment").color(Theme::ACCENT_CYAN).strong()).clicked() {
-                                    *on_load_experiment = Some(exp.id);
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if primary_button(ui, "Load").clicked() {
+                                        *on_load_experiment = Some(exp.id);
+                                    }
+                                },
+                            );
                         });
                     });
                     ui.add_space(4.0);

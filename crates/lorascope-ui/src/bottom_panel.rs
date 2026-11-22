@@ -1,9 +1,12 @@
-use egui::{RichText, ScrollArea, Ui};
+// BottomPanel — underlined text tabs, striped packet table, event log.
+
+use crate::theme::Theme;
+use crate::widgets::{provenance_badge, status_pill, Provenance, Status};
+use egui::{Color32, Frame, RichText, ScrollArea, Stroke, Ui};
 use egui_extras::{Column, TableBuilder};
 use lorascope_domain::prelude::*;
 
-use crate::components::{Badge, BadgeKind, SignalMeter};
-use crate::theme::Theme;
+use crate::components::SignalMeter;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BottomTab {
@@ -23,47 +26,75 @@ impl BottomPanel {
         events: &[SimulationEventRecord],
         selected_packet_id: &mut Option<PacketId>,
     ) {
+        let p = Theme::p();
         ui.vertical(|ui| {
-            // Tab Selector bar with badges
+            // Tab bar — underlined text tabs with count badge
             ui.horizontal(|ui| {
-                ui.selectable_value(
+                Self::tab_btn(
+                    ui,
                     current_tab,
                     BottomTab::PacketLog,
-                    format!("📦 Packet Stream ({})", packets.len()),
+                    &format!("Packet Stream  {}", packets.len()),
                 );
-                ui.selectable_value(
+                Self::tab_btn(
+                    ui,
                     current_tab,
                     BottomTab::EventLog,
-                    format!("📋 Discrete Events ({})", events.len()),
+                    &format!("Events  {}", events.len()),
                 );
-                ui.selectable_value(current_tab, BottomTab::Diagnostics, "🛠️ Diagnostics");
-
+                Self::tab_btn(ui, current_tab, BottomTab::Diagnostics, "Diagnostics");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    Badge::show(ui, "Provenance: Simulation", BadgeKind::Info);
+                    provenance_badge(ui, Provenance::Simulation);
                 });
             });
 
-            ui.add_space(2.0);
+            // Thin accent underline on selected tab drawn via separator color
             ui.separator();
-            ui.add_space(2.0);
 
             match current_tab {
-                BottomTab::PacketLog => Self::show_packet_table(ui, packets, selected_packet_id),
-                BottomTab::EventLog => Self::show_event_table(ui, events),
-                BottomTab::Diagnostics => Self::show_diagnostics(ui),
+                BottomTab::PacketLog => Self::packet_table(ui, p, packets, selected_packet_id),
+                BottomTab::EventLog => Self::event_log(ui, p, events),
+                BottomTab::Diagnostics => Self::diagnostics(ui, p),
             }
         });
     }
 
-    fn show_packet_table(
+    fn tab_btn(ui: &mut Ui, current: &mut BottomTab, tab: BottomTab, label: &str) {
+        let p = Theme::p();
+        let selected = *current == tab;
+        let color = if selected { p.accent } else { p.text_secondary };
+        let resp = ui.add(
+            egui::Label::new(RichText::new(label).size(13.0).color(color).strong())
+                .sense(egui::Sense::click()),
+        );
+        if selected {
+            // Accent underline
+            let r = resp.rect;
+            ui.painter().line_segment(
+                [r.left_bottom(), r.right_bottom()],
+                Stroke::new(2.0, p.accent),
+            );
+        }
+        if resp.clicked() {
+            *current = tab;
+        }
+        ui.add_space(8.0);
+    }
+
+    fn packet_table(
         ui: &mut Ui,
+        p: crate::theme::Palette,
         packets: &[Packet],
         selected_packet_id: &mut Option<PacketId>,
     ) {
         if packets.is_empty() {
             ui.vertical_centered(|ui| {
-                ui.add_space(24.0);
-                ui.label(RichText::new("No packet transmissions captured yet. Run the simulation to view live traffic.").color(Theme::TEXT_MUTED));
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new("No packets yet. Run the simulation to see live traffic.")
+                        .size(13.0)
+                        .color(p.text_secondary),
+                );
             });
             return;
         }
@@ -72,102 +103,110 @@ impl BottomPanel {
             .striped(true)
             .resizable(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::exact(85.0)) // ID
+            .column(Column::exact(90.0)) // ID
             .column(Column::exact(50.0)) // Seq
-            .column(Column::exact(70.0)) // Time
-            .column(Column::exact(80.0)) // Source
-            .column(Column::exact(80.0)) // Dest
-            .column(Column::exact(50.0)) // SF
-            .column(Column::exact(70.0)) // Airtime
-            .column(Column::exact(95.0)) // Status
-            .column(Column::exact(130.0)) // RSSI / SNR
+            .column(Column::exact(72.0)) // Time
+            .column(Column::exact(72.0)) // Source
+            .column(Column::exact(72.0)) // Dest
+            .column(Column::exact(42.0)) // SF
+            .column(Column::exact(72.0)) // Airtime
+            .column(Column::exact(90.0)) // Status
+            .column(Column::exact(130.0)) // Signal
             .column(Column::remainder()) // Payload
-            .header(20.0, |mut header| {
-                header.col(|ui| {
-                    ui.label(RichText::new("Packet ID").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Seq").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Time").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Source").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Dest").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("SF").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Airtime").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Status").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Signal").strong().size(11.0));
-                });
-                header.col(|ui| {
-                    ui.label(RichText::new("Payload Preview").strong().size(11.0));
-                });
+            .header(24.0, |mut h| {
+                for label in &[
+                    "ID",
+                    "Seq",
+                    "Time (ms)",
+                    "Source",
+                    "Dest",
+                    "SF",
+                    "Airtime",
+                    "Status",
+                    "Signal",
+                    "Payload",
+                ] {
+                    h.col(|ui| {
+                        ui.label(
+                            RichText::new(*label)
+                                .size(12.0)
+                                .strong()
+                                .color(p.text_secondary),
+                        );
+                    });
+                }
             })
             .body(|mut body| {
-                for p in packets.iter().rev().take(100) {
-                    let is_selected = *selected_packet_id == Some(p.id);
-                    body.row(19.0, |mut row| {
+                for pkt in packets.iter().rev().take(200) {
+                    let is_sel = *selected_packet_id == Some(pkt.id);
+                    body.row(24.0, |mut row| {
                         row.col(|ui| {
-                            let text = format!("{}", p.id);
                             if ui
                                 .selectable_label(
-                                    is_selected,
-                                    RichText::new(text)
+                                    is_sel,
+                                    RichText::new(format!("{}", pkt.id))
                                         .family(egui::FontFamily::Monospace)
-                                        .size(11.0),
+                                        .size(12.0),
                                 )
                                 .clicked()
                             {
-                                *selected_packet_id = Some(p.id);
+                                *selected_packet_id = Some(pkt.id);
                             }
                         });
                         row.col(|ui| {
-                            ui.label(format!("#{:03}", p.header.sequence_number));
-                        });
-                        row.col(|ui| {
-                            ui.label(format!("{}ms", p.created_at_ms));
-                        });
-                        row.col(|ui| {
-                            ui.label(format!("{}", p.header.source_id));
-                        });
-                        row.col(|ui| {
-                            ui.label(format!("{}", p.header.destination_id));
-                        });
-                        row.col(|ui| {
-                            ui.label(format!("SF{}", p.header.spreading_factor.value()));
-                        });
-                        row.col(|ui| {
-                            ui.label(format!("{:.1}ms", p.header.airtime_ms));
-                        });
-                        row.col(|ui| {
-                            let (badge_text, kind) = match p.status {
-                                PacketStatus::Delivered => ("Delivered", BadgeKind::Success),
-                                PacketStatus::Lost => ("Lost", BadgeKind::Error),
-                                PacketStatus::Transmitting => ("In Flight", BadgeKind::Warning),
-                                PacketStatus::Collided => ("Collided", BadgeKind::Neutral),
-                                PacketStatus::Created => ("Created", BadgeKind::Neutral),
-                            };
-                            Badge::show(ui, badge_text, kind);
-                        });
-                        row.col(|ui| {
-                            SignalMeter::show(ui, p.rssi_dbm, p.snr_db);
+                            ui.label(
+                                RichText::new(format!("#{:03}", pkt.header.sequence_number))
+                                    .family(egui::FontFamily::Monospace)
+                                    .size(12.0),
+                            );
                         });
                         row.col(|ui| {
                             ui.label(
-                                RichText::new(&p.payload_preview)
-                                    .size(11.0)
-                                    .color(Theme::TEXT_SECONDARY),
+                                RichText::new(format!("{}", pkt.created_at_ms))
+                                    .family(egui::FontFamily::Monospace)
+                                    .size(12.0),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(format!("{}", pkt.header.source_id)).size(12.0));
+                        });
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(format!("{}", pkt.header.destination_id)).size(12.0),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(format!("SF{}", pkt.header.spreading_factor.value()))
+                                    .family(egui::FontFamily::Monospace)
+                                    .size(12.0),
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(format!("{:.1}ms", pkt.header.airtime_ms))
+                                    .family(egui::FontFamily::Monospace)
+                                    .size(12.0),
+                            );
+                        });
+                        row.col(|ui| {
+                            let (text, st) = match pkt.status {
+                                PacketStatus::Delivered => ("Delivered", Status::Ok),
+                                PacketStatus::Lost => ("Lost", Status::Err),
+                                PacketStatus::Transmitting => ("In Flight", Status::Accent),
+                                PacketStatus::Collided => ("Collided", Status::Warn),
+                                PacketStatus::Created => ("Created", Status::Neutral),
+                            };
+                            status_pill(ui, text, st);
+                        });
+                        row.col(|ui| {
+                            SignalMeter::show(ui, pkt.rssi_dbm, pkt.snr_db);
+                        });
+                        row.col(|ui| {
+                            ui.label(
+                                RichText::new(&pkt.payload_preview)
+                                    .size(12.0)
+                                    .color(p.text_secondary),
                             );
                         });
                     });
@@ -175,11 +214,11 @@ impl BottomPanel {
             });
     }
 
-    fn show_event_table(ui: &mut Ui, events: &[SimulationEventRecord]) {
+    fn event_log(ui: &mut Ui, p: crate::theme::Palette, events: &[SimulationEventRecord]) {
         if events.is_empty() {
             ui.vertical_centered(|ui| {
-                ui.add_space(20.0);
-                ui.label(RichText::new("No discrete events in history.").color(Theme::TEXT_MUTED));
+                ui.add_space(16.0);
+                ui.label(RichText::new("No discrete events yet.").color(p.text_secondary));
             });
             return;
         }
@@ -188,118 +227,101 @@ impl BottomPanel {
             for record in events.iter().rev().take(150) {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!("[#{:04}]", record.seq_id))
+                        RichText::new(format!("#{:04}", record.seq_id))
                             .family(egui::FontFamily::Monospace)
-                            .size(10.0)
-                            .color(Theme::TEXT_MUTED),
+                            .size(12.0)
+                            .color(p.text_disabled),
                     );
                     ui.label(
                         RichText::new(format!("@{:06}ms", record.event.timestamp_ms()))
                             .family(egui::FontFamily::Monospace)
-                            .size(11.0)
-                            .color(Theme::ACCENT_CYAN),
+                            .size(12.0)
+                            .color(p.accent),
                     );
 
-                    let (type_name, kind) = match &record.event {
-                        SimulationEvent::PacketCreated { .. } => {
-                            ("PacketCreated", BadgeKind::Neutral)
-                        }
+                    let (kind_name, kind_st) = match &record.event {
+                        SimulationEvent::PacketCreated { .. } => ("PacketCreated", Status::Neutral),
                         SimulationEvent::TransmissionStarted { .. } => {
-                            ("TransmissionStarted", BadgeKind::Warning)
+                            ("TransmissionStarted", Status::Accent)
                         }
                         SimulationEvent::TransmissionCompleted { .. } => {
-                            ("TransmissionCompleted", BadgeKind::Neutral)
+                            ("TransmissionCompleted", Status::Neutral)
                         }
-                        SimulationEvent::PacketReceived { .. } => {
-                            ("PacketReceived", BadgeKind::Success)
-                        }
-                        SimulationEvent::PacketLost { .. } => ("PacketLost", BadgeKind::Error),
-                        SimulationEvent::CollisionDetected { .. } => {
-                            ("CollisionDetected", BadgeKind::Error)
-                        }
+                        SimulationEvent::PacketReceived { .. } => ("PacketReceived", Status::Ok),
+                        SimulationEvent::PacketLost { .. } => ("PacketLost", Status::Err),
+                        SimulationEvent::CollisionDetected { .. } => ("Collision", Status::Err),
                         SimulationEvent::NodeStatusChanged { .. } => {
-                            ("NodeStatusChanged", BadgeKind::Info)
+                            ("NodeStatusChanged", Status::Warn)
                         }
                     };
+                    // Outlined chip for event kind
+                    let chip_color = match kind_st {
+                        Status::Ok => p.ok,
+                        Status::Err => p.err,
+                        Status::Accent => p.accent,
+                        Status::Warn => p.warn,
+                        Status::Neutral => p.text_disabled,
+                    };
+                    Frame::new()
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::new(1.0, chip_color))
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(kind_name).size(11.0).color(chip_color));
+                        });
 
-                    Badge::show(ui, type_name, kind);
-
-                    match &record.event {
+                    // Event detail text
+                    let detail = match &record.event {
                         SimulationEvent::PacketCreated { node_id, seq, .. } => {
-                            ui.label(format!("by {} (seq #{})", node_id, seq));
+                            format!("by {} (seq #{})", node_id, seq)
                         }
                         SimulationEvent::TransmissionStarted {
                             source_id,
                             destination_id,
                             airtime_ms,
                             ..
-                        } => {
-                            ui.label(format!(
-                                "from {} -> {} (TOA: {:.1} ms)",
-                                source_id, destination_id, airtime_ms
-                            ));
-                        }
+                        } => format!(
+                            "{} -> {} TOA {:.1}ms",
+                            source_id, destination_id, airtime_ms
+                        ),
                         SimulationEvent::PacketReceived {
                             source_id,
                             destination_id,
                             rssi_dbm,
                             snr_db,
                             ..
-                        } => {
-                            ui.label(format!(
-                                "by {} from {} [RSSI: {:.1} dBm, SNR: {:.1} dB]",
-                                destination_id, source_id, rssi_dbm, snr_db
-                            ));
-                        }
+                        } => format!(
+                            "{} -> {} RSSI {:.0}dBm SNR {:.1}dB",
+                            source_id, destination_id, rssi_dbm, snr_db
+                        ),
                         SimulationEvent::PacketLost {
                             source_id,
                             destination_id,
                             reason,
                             ..
-                        } => {
-                            ui.label(format!("{} -> {}: {}", source_id, destination_id, reason));
-                        }
-                        _ => {}
+                        } => format!("{} -> {}: {}", source_id, destination_id, reason),
+                        _ => String::new(),
+                    };
+                    if !detail.is_empty() {
+                        ui.label(RichText::new(detail).size(12.0).color(p.text_secondary));
                     }
                 });
             }
         });
     }
 
-    fn show_diagnostics(ui: &mut Ui) {
-        ui.label(RichText::new("System Health & Subsystem Status").strong());
-        ui.add_space(6.0);
+    fn diagnostics(ui: &mut Ui, p: crate::theme::Palette) {
+        ui.add_space(8.0);
         egui::Grid::new("diag_grid")
             .num_columns(2)
-            .spacing([15.0, 6.0])
+            .spacing([16.0, 8.0])
             .show(ui, |ui| {
-                ui.label("Domain Model Version:");
-                ui.label(RichText::new("v1.0 (Refined Star)").strong());
-                ui.end_row();
-
-                ui.label("Simulation Engine:");
-                ui.label(
-                    RichText::new("Discrete-Event Scheduler (BinaryHeap)")
-                        .color(Theme::ACCENT_GREEN)
-                        .strong(),
-                );
-                ui.end_row();
-
-                ui.label("SQLite Local Storage:");
-                ui.label(
-                    RichText::new("Embedded WAL Mode • Versioned Migrations")
-                        .color(Theme::ACCENT_GREEN)
-                        .strong(),
-                );
-                ui.end_row();
-
-                ui.label("Desktop UI Shell:");
-                ui.label(
-                    RichText::new("egui / eframe • Responsive Frame Loop")
-                        .color(Theme::ACCENT_CYAN)
-                        .strong(),
-                );
-                ui.end_row();
+                crate::widgets::kv_row(ui, "Domain Model", "v1.0 Refined Star");
+                crate::widgets::kv_row(ui, "Sim Engine", "Discrete-Event BinaryHeap");
+                crate::widgets::kv_row(ui, "SQLite Storage", "WAL Mode · Versioned Migrations");
+                crate::widgets::kv_row(ui, "UI Shell", "egui 0.36 / eframe");
             });
+        let _ = p;
     }
 }

@@ -1,9 +1,11 @@
+// AnalyzerView — filter bar + packet table + hex viewer
+
+use crate::components::{HexViewer, SignalMeter};
+use crate::theme::Theme;
+use crate::widgets::{secondary_button, status_pill, Status};
 use egui::{RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use lorascope_domain::prelude::*;
-
-use crate::components::{Badge, BadgeKind, HexViewer, SignalMeter};
-use crate::theme::Theme;
 
 #[derive(Default)]
 pub struct AnalyzerFilters {
@@ -21,53 +23,59 @@ impl AnalyzerView {
         filters: &mut AnalyzerFilters,
         selected_packet_id: &mut Option<PacketId>,
     ) {
+        let p = Theme::p();
         ui.vertical(|ui| {
-            ui.add_space(4.0);
-
-            // Header & Filter Bar
+            // Page header
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Packet Stream & Protocol Analyzer")
-                        .size(16.0)
+                    RichText::new("Packet Analyzer")
+                        .size(20.0)
                         .strong()
-                        .color(Theme::TEXT_PRIMARY),
+                        .color(p.text_primary),
                 );
                 ui.label(
-                    RichText::new(format!("({} packets total)", packets.len()))
-                        .size(11.0)
-                        .color(Theme::TEXT_MUTED),
+                    RichText::new(format!("{} packets", packets.len()))
+                        .size(12.0)
+                        .color(p.text_secondary),
                 );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Clear Filters").clicked() {
+                    if secondary_button(ui, "Clear Filters").clicked() {
                         filters.search_query.clear();
                         filters.status_filter = None;
                         filters.source_filter = None;
                     }
-
-                    // Filter Pills
-                    for (label, status_opt) in &[
+                    // Status filter chips
+                    for (label, opt) in &[
                         ("All", None),
                         ("Delivered", Some(PacketStatus::Delivered)),
                         ("Lost", Some(PacketStatus::Lost)),
                         ("In Flight", Some(PacketStatus::Transmitting)),
                     ] {
-                        let is_sel = filters.status_filter == *status_opt;
-                        let btn =
-                            egui::Button::new(RichText::new(*label).size(11.0).color(if is_sel {
-                                Theme::ACCENT_CYAN
-                            } else {
-                                Theme::TEXT_SECONDARY
-                            }));
-                        if ui.add(btn).clicked() {
-                            filters.status_filter = *status_opt;
+                        let sel = filters.status_filter == *opt;
+                        let color = if sel { p.accent } else { p.text_secondary };
+                        let resp = ui.add(
+                            egui::Label::new(
+                                RichText::new(*label).size(13.0).color(color).strong(),
+                            )
+                            .sense(egui::Sense::click()),
+                        );
+                        if sel {
+                            let r = resp.rect;
+                            ui.painter().line_segment(
+                                [r.left_bottom(), r.right_bottom()],
+                                egui::Stroke::new(2.0, p.accent),
+                            );
+                        }
+                        if resp.clicked() {
+                            filters.status_filter = *opt;
                         }
                     }
-
-                    // Search field
+                    // Search input
                     ui.add(
                         egui::TextEdit::singleline(&mut filters.search_query)
-                            .hint_text("🔍 Search payload, ID, seq...")
+                            .hint_text("Search payload, ID, seq...")
                             .desired_width(180.0),
                     );
                 });
@@ -77,21 +85,21 @@ impl AnalyzerView {
             ui.separator();
             ui.add_space(4.0);
 
-            // Filter packets
-            let filtered_packets: Vec<&Packet> = packets
+            // Filter
+            let filtered: Vec<&Packet> = packets
                 .iter()
-                .filter(|p| {
-                    if let Some(status) = filters.status_filter {
-                        if p.status != status {
+                .filter(|pk| {
+                    if let Some(s) = filters.status_filter {
+                        if pk.status != s {
                             return false;
                         }
                     }
                     if !filters.search_query.is_empty() {
                         let q = filters.search_query.to_lowercase();
-                        let matches_payload = p.payload_preview.to_lowercase().contains(&q);
-                        let matches_id = p.id.to_string().to_lowercase().contains(&q);
-                        let matches_seq = format!("{}", p.header.sequence_number).contains(&q);
-                        if !matches_payload && !matches_id && !matches_seq {
+                        let m = pk.payload_preview.to_lowercase().contains(&q)
+                            || pk.id.to_string().to_lowercase().contains(&q)
+                            || format!("{}", pk.header.sequence_number).contains(&q);
+                        if !m {
                             return false;
                         }
                     }
@@ -99,19 +107,18 @@ impl AnalyzerView {
                 })
                 .collect();
 
-            if filtered_packets.is_empty() {
+            if filtered.is_empty() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(40.0);
                     ui.label(
-                        RichText::new("No packet records match the filter criteria.")
-                            .size(12.0)
-                            .color(Theme::TEXT_MUTED),
+                        RichText::new("No packets match the current filters.")
+                            .size(13.0)
+                            .color(p.text_secondary),
                     );
                 });
                 return;
             }
 
-            // Split view: Packet Table (Top) and Selected Packet Inspector (Bottom)
             let table_height = if selected_packet_id.is_some() {
                 280.0
             } else {
@@ -123,105 +130,103 @@ impl AnalyzerView {
                     .striped(true)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(Column::exact(85.0)) // ID
-                    .column(Column::exact(50.0)) // Seq
-                    .column(Column::exact(75.0)) // Time
-                    .column(Column::exact(80.0)) // Source
-                    .column(Column::exact(80.0)) // Dest
-                    .column(Column::exact(50.0)) // SF
-                    .column(Column::exact(75.0)) // Airtime
-                    .column(Column::exact(95.0)) // Status
-                    .column(Column::exact(130.0)) // RSSI / SNR
-                    .column(Column::remainder()) // Payload Preview
-                    .header(22.0, |mut header| {
-                        header.col(|ui| {
-                            ui.label(RichText::new("Packet ID").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Seq").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Created").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Source").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Dest").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("SF").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Airtime").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Status").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Signal (RSSI/SNR)").strong().size(11.0));
-                        });
-                        header.col(|ui| {
-                            ui.label(RichText::new("Payload Data").strong().size(11.0));
-                        });
+                    .column(Column::exact(90.0))
+                    .column(Column::exact(50.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(42.0))
+                    .column(Column::exact(72.0))
+                    .column(Column::exact(90.0))
+                    .column(Column::exact(130.0))
+                    .column(Column::remainder())
+                    .header(24.0, |mut h| {
+                        for label in &[
+                            "ID", "Seq", "Time", "Source", "Dest", "SF", "Airtime", "Status",
+                            "Signal", "Payload",
+                        ] {
+                            h.col(|ui| {
+                                ui.label(
+                                    RichText::new(*label)
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.text_secondary),
+                                );
+                            });
+                        }
                     })
                     .body(|mut body| {
-                        for p in filtered_packets.iter().rev() {
-                            let is_sel = *selected_packet_id == Some(p.id);
-                            body.row(20.0, |mut row| {
+                        for pk in filtered.iter().rev() {
+                            let is_sel = *selected_packet_id == Some(pk.id);
+                            body.row(24.0, |mut row| {
                                 row.col(|ui| {
                                     if ui
                                         .selectable_label(
                                             is_sel,
-                                            RichText::new(format!("{}", p.id))
+                                            RichText::new(format!("{}", pk.id))
                                                 .family(egui::FontFamily::Monospace)
-                                                .size(11.0),
+                                                .size(12.0),
                                         )
                                         .clicked()
                                     {
-                                        *selected_packet_id = Some(p.id);
+                                        *selected_packet_id = Some(pk.id);
                                     }
                                 });
                                 row.col(|ui| {
-                                    ui.label(format!("#{:03}", p.header.sequence_number));
-                                });
-                                row.col(|ui| {
-                                    ui.label(format!("{} ms", p.created_at_ms));
-                                });
-                                row.col(|ui| {
-                                    ui.label(format!("{}", p.header.source_id));
-                                });
-                                row.col(|ui| {
-                                    ui.label(format!("{}", p.header.destination_id));
-                                });
-                                row.col(|ui| {
-                                    ui.label(format!("SF{}", p.header.spreading_factor.value()));
-                                });
-                                row.col(|ui| {
-                                    ui.label(format!("{:.1} ms", p.header.airtime_ms));
-                                });
-                                row.col(|ui| {
-                                    let (badge_text, kind) = match p.status {
-                                        PacketStatus::Delivered => {
-                                            ("Delivered", BadgeKind::Success)
-                                        }
-                                        PacketStatus::Lost => ("Lost", BadgeKind::Error),
-                                        PacketStatus::Transmitting => {
-                                            ("In Flight", BadgeKind::Warning)
-                                        }
-                                        PacketStatus::Collided => ("Collided", BadgeKind::Neutral),
-                                        PacketStatus::Created => ("Created", BadgeKind::Neutral),
-                                    };
-                                    Badge::show(ui, badge_text, kind);
-                                });
-                                row.col(|ui| {
-                                    SignalMeter::show(ui, p.rssi_dbm, p.snr_db);
+                                    ui.label(
+                                        RichText::new(format!("#{:03}", pk.header.sequence_number))
+                                            .family(egui::FontFamily::Monospace)
+                                            .size(12.0),
+                                    );
                                 });
                                 row.col(|ui| {
                                     ui.label(
-                                        RichText::new(&p.payload_preview)
-                                            .size(11.0)
-                                            .color(Theme::TEXT_PRIMARY),
+                                        RichText::new(format!("{}", pk.created_at_ms))
+                                            .family(egui::FontFamily::Monospace)
+                                            .size(12.0),
+                                    );
+                                });
+                                row.col(|ui| {
+                                    ui.label(format!("{}", pk.header.source_id));
+                                });
+                                row.col(|ui| {
+                                    ui.label(format!("{}", pk.header.destination_id));
+                                });
+                                row.col(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "SF{}",
+                                            pk.header.spreading_factor.value()
+                                        ))
+                                        .family(egui::FontFamily::Monospace)
+                                        .size(12.0),
+                                    );
+                                });
+                                row.col(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{:.1}ms", pk.header.airtime_ms))
+                                            .family(egui::FontFamily::Monospace)
+                                            .size(12.0),
+                                    );
+                                });
+                                row.col(|ui| {
+                                    let (text, st) = match pk.status {
+                                        PacketStatus::Delivered => ("Delivered", Status::Ok),
+                                        PacketStatus::Lost => ("Lost", Status::Err),
+                                        PacketStatus::Transmitting => ("In Flight", Status::Accent),
+                                        PacketStatus::Collided => ("Collided", Status::Warn),
+                                        PacketStatus::Created => ("Created", Status::Neutral),
+                                    };
+                                    status_pill(ui, text, st);
+                                });
+                                row.col(|ui| {
+                                    SignalMeter::show(ui, pk.rssi_dbm, pk.snr_db);
+                                });
+                                row.col(|ui| {
+                                    ui.label(
+                                        RichText::new(&pk.payload_preview)
+                                            .size(12.0)
+                                            .color(p.text_secondary),
                                     );
                                 });
                             });
@@ -229,32 +234,31 @@ impl AnalyzerView {
                     });
             });
 
-            // If a packet is selected, display its full Hex Viewer below the table
+            // Selected packet hex viewer
             if let Some(sel_id) = *selected_packet_id {
-                if let Some(packet) = packets.iter().find(|p| p.id == sel_id) {
+                if let Some(pk) = packets.iter().find(|pk| pk.id == sel_id) {
                     ui.add_space(8.0);
                     ui.separator();
                     ui.add_space(4.0);
-
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("📦 Packet {} Payload Inspection", packet.id))
+                            RichText::new(format!("Packet {} — Payload Inspection", pk.id))
+                                .size(14.0)
                                 .strong()
-                                .color(Theme::ACCENT_CYAN),
+                                .color(p.text_primary),
                         );
                         ui.label(
-                            RichText::new(format!("({} bytes total)", packet.payload.len()))
-                                .size(10.5)
-                                .color(Theme::TEXT_MUTED),
+                            RichText::new(format!("{} bytes", pk.payload.len()))
+                                .size(12.0)
+                                .color(p.text_secondary),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close Inspector").clicked() {
+                            if secondary_button(ui, "Close").clicked() {
                                 *selected_packet_id = None;
                             }
                         });
                     });
-
-                    HexViewer::show(ui, &packet.payload);
+                    HexViewer::show(ui, &pk.payload);
                 }
             }
         });

@@ -1,49 +1,54 @@
-use crate::components::{Badge, BadgeKind, Card};
+// PowerView — current profile placeholder
+
 use crate::theme::Theme;
-use egui::{RichText, Ui};
+use crate::widgets::{card, section_header, status_pill, Status};
+use egui::{Frame, Margin, RichText, Stroke, Ui};
 
 pub struct PowerView;
 
 impl PowerView {
     pub fn show(ui: &mut Ui) {
+        let p = Theme::p();
         ui.vertical(|ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Power Analysis (Nordic PPK2)").size(16.0).strong().color(Theme::TEXT_PRIMARY));
-                Badge::show(ui, "Phase 7 Foundation", BadgeKind::Info);
-            });
-            ui.separator();
             ui.add_space(8.0);
-
-            Card::show(ui, "PPK2 CSV Dataset Importer", "🔋", Some(Theme::ACCENT_GREEN), |ui| {
+            ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Import high-frequency current profiles exported from the Nordic Power Profiler Kit II to evaluate transmit, receive, and sleep energy consumption.")
-                        .size(10.5)
-                        .color(Theme::TEXT_MUTED),
+                    RichText::new("Power Analysis")
+                        .size(20.0)
+                        .strong()
+                        .color(p.text_primary),
                 );
-                ui.add_space(8.0);
-
-                ui.horizontal(|ui| {
-                    if ui.button(RichText::new("📁 Import PPK2 CSV...").color(Theme::ACCENT_GREEN).strong()).clicked() {
-                        // File picker hook
-                    }
-                    ui.label(RichText::new("Columns: Time (seconds), Current (mA)").size(10.5).color(Theme::TEXT_SECONDARY));
-                });
+                status_pill(ui, "Phase 7", Status::Neutral);
             });
+            ui.label(
+                RichText::new("PPK2 current profiling & battery estimation")
+                    .size(12.0)
+                    .color(p.text_secondary),
+            );
+            ui.add_space(24.0);
 
-            ui.add_space(14.0);
+            card(ui, |ui| {
+                section_header(ui, "", "Current Profile Waveform", Some("Time-series & charge integration"));
 
-            Card::show(ui, "Current Profile Waveform", "📈", Some(Theme::BORDER_COLOR), |ui| {
-                egui::Frame::new()
-                    .fill(Theme::BG_VOID)
-                    .stroke(egui::Stroke::new(1.0, Theme::BORDER_SUBTLE))
-                    .corner_radius(0)
-                    .inner_margin(40)
+                Frame::new()
+                    .fill(p.bg_base)
+                    .stroke(Stroke::new(1.0, p.border))
+                    .corner_radius(6)
+                    .inner_margin(Margin::same(40))
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("📊 Waveform Canvas").strong().size(13.5).color(Theme::TEXT_MUTED));
+                            ui.label(
+                                RichText::new("Waveform Canvas")
+                                    .size(14.0)
+                                    .strong()
+                                    .color(p.text_secondary),
+                            );
                             ui.add_space(4.0);
-                            ui.label(RichText::new("Time-series current waveforms and charge integration (Coulombs / mAh) will be plotted here.").size(10.5).color(Theme::TEXT_MUTED));
+                            ui.label(
+                                RichText::new("Current waveforms and charge integration (Coulombs / mAh) will be plotted here.")
+                                    .size(12.0)
+                                    .color(p.text_disabled),
+                            );
                         });
                     });
             });

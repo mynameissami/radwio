@@ -1,43 +1,55 @@
-use crate::components::{Badge, BadgeKind, Card};
+// SettingsView — DB path, theme info
+
 use crate::theme::Theme;
+use crate::widgets::{card, section_header, status_pill, Status};
 use egui::{RichText, Ui};
 
 pub struct SettingsView;
 
 impl SettingsView {
     pub fn show(ui: &mut Ui, db_path: &mut String) {
+        let p = Theme::p();
         ui.vertical(|ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Application Settings & Configuration").size(16.0).strong().color(Theme::TEXT_PRIMARY));
-                Badge::show(ui, "v0.1.0", BadgeKind::Neutral);
-            });
-            ui.separator();
             ui.add_space(8.0);
-
-            Card::show(ui, "Database & Storage", "🗄️", Some(Theme::ACCENT_CYAN), |ui| {
+            ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("LoRaScope persists all topologies, experiment records, and packet streams to a local SQLite database.")
-                        .size(10.5)
-                        .color(Theme::TEXT_MUTED),
+                    RichText::new("Settings")
+                        .size(20.0)
+                        .strong()
+                        .color(p.text_primary),
+                );
+                status_pill(ui, "v0.1.0", Status::Neutral);
+            });
+            ui.add_space(24.0);
+
+            card(ui, |ui| {
+                section_header(ui, "", "Database & Storage", None);
+                ui.label(
+                    RichText::new("LoRaScope persists all experiment data to a local SQLite database.")
+                        .size(12.0)
+                        .color(p.text_secondary),
                 );
                 ui.add_space(8.0);
-
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("SQLite Path:").strong());
+                    ui.label(RichText::new("SQLite Path").size(13.0).color(p.text_secondary));
                     ui.add(egui::TextEdit::singleline(db_path).desired_width(260.0));
                 });
             });
 
-            ui.add_space(10.0);
+            ui.add_space(8.0);
 
-            Card::show(ui, "Visual Theme & Appearance", "🎨", Some(Theme::ACCENT_PURPLE), |ui| {
+            card(ui, |ui| {
+                section_header(ui, "", "Visual Theme", None);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Active Theme:").strong());
-                    Badge::show(ui, "Dark Engineering Cyber Space", BadgeKind::Info);
+                    ui.label(RichText::new("Active Theme").size(13.0).color(p.text_secondary));
+                    status_pill(ui, "Dark Instrument", Status::Accent);
                 });
                 ui.add_space(4.0);
-                ui.label(RichText::new("High-contrast engineering palette with neon status indicators, radar canvas, and monospace telemetry tables.").size(10.5).color(Theme::TEXT_MUTED));
+                ui.label(
+                    RichText::new("Single-accent engineering palette. Status colors only on status elements. No emoji icons.")
+                        .size(12.0)
+                        .color(p.text_secondary),
+                );
             });
         });
     }

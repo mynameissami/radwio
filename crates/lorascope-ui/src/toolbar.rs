@@ -1,6 +1,9 @@
-use crate::components::{Badge, BadgeKind};
+// TopToolbar — height ~48, thin bottom border only.
+// Layout: [mode pill | hw pill] | [Run | Step | Reset] | [speed segment] | [Batch] || [clock chip] | [Save]
+
 use crate::theme::Theme;
-use egui::{RichText, Stroke, Ui};
+use crate::widgets::{primary_button, provenance_badge, secondary_button, Provenance};
+use egui::{Frame, Margin, RichText, Stroke, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -23,117 +26,105 @@ impl TopToolbar {
         on_save_experiment: &mut bool,
         hardware_connected: bool,
     ) {
+        let p = Theme::p();
+        ui.set_min_height(48.0);
         ui.horizontal(|ui| {
-            // Mode Status Badge
-            Badge::dot(ui, "Simulation Mode", BadgeKind::Info);
-
-            // Hardware Connection Status Badge
+            // Mode pill + hardware pill
+            provenance_badge(ui, Provenance::Simulation);
+            ui.add_space(4.0);
             if hardware_connected {
-                Badge::dot(ui, "Wio-E5: Connected", BadgeKind::Success);
+                crate::widgets::status_pill(ui, "Wio-E5 Connected", crate::widgets::Status::Ok);
             } else {
-                Badge::dot(ui, "Hardware: Disconnected", BadgeKind::Neutral);
+                crate::widgets::status_pill(
+                    ui,
+                    "Hardware: Offline",
+                    crate::widgets::Status::Neutral,
+                );
             }
 
-            ui.add_space(4.0);
             ui.separator();
-            ui.add_space(4.0);
 
-            // Simulation Playback Controls
-            let (play_btn_text, play_btn_color) = if *playback == PlaybackState::Running {
-                ("⏸  Pause", Theme::ACCENT_AMBER)
+            // Playback controls — primary/secondary buttons
+            let run_label = if *playback == PlaybackState::Running {
+                "Pause"
             } else {
-                ("▶  Run", Theme::ACCENT_GREEN)
+                "Run"
             };
-
-            if ui
-                .button(RichText::new(play_btn_text).color(play_btn_color).strong())
-                .clicked()
-            {
+            if primary_button(ui, run_label).clicked() {
                 *playback = match *playback {
                     PlaybackState::Paused => PlaybackState::Running,
                     PlaybackState::Running => PlaybackState::Paused,
                 };
             }
-
             if ui
                 .add_enabled(
                     *playback == PlaybackState::Paused,
-                    egui::Button::new("⏭  Step"),
+                    egui::Button::new("Step"),
                 )
                 .clicked()
             {
                 *on_step = true;
             }
-
-            if ui.button("⏹  Reset").clicked() {
+            if secondary_button(ui, "Reset").clicked() {
                 *on_reset = true;
                 *playback = PlaybackState::Paused;
             }
 
-            ui.add_space(4.0);
             ui.separator();
-            ui.add_space(4.0);
 
-            // Playback Speed Selector Pills
-            ui.label(
-                RichText::new("SPEED:")
-                    .size(10.0)
-                    .strong()
-                    .color(Theme::TEXT_MUTED),
-            );
-            for &s in &[1.0, 2.0, 5.0, 10.0] {
-                let is_current = (*speed_factor - s).abs() < 0.1;
-                let text = format!("{:.0}x", s);
-                let btn = egui::Button::new(RichText::new(text).size(11.0).color(if is_current {
-                    Theme::ACCENT_CYAN
-                } else {
-                    Theme::TEXT_SECONDARY
-                }));
-                if ui.add(btn).clicked() {
+            // Speed segmented control
+            ui.label(RichText::new("Speed").size(12.0).color(p.text_secondary));
+            for &s in &[1.0_f64, 2.0, 5.0, 10.0] {
+                let selected = (*speed_factor - s).abs() < 0.1;
+                let bg = if selected { p.bg_selected } else { p.bg_raised };
+                let fg = if selected { p.accent } else { p.text_secondary };
+                let resp = Frame::new()
+                    .fill(bg)
+                    .stroke(Stroke::new(1.0, p.border))
+                    .corner_radius(4)
+                    .inner_margin(Margin::symmetric(10, 4))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("{:.0}x", s))
+                                .size(13.0)
+                                .color(fg)
+                                .strong(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    })
+                    .inner;
+                if resp.clicked() {
                     *speed_factor = s;
                 }
             }
 
             ui.add_space(4.0);
-            // Batch Run Fast-Forward
-            if ui
-                .button(RichText::new("⚡ Batch (100 ev)").color(Theme::ACCENT_PURPLE))
-                .clicked()
-            {
+            if secondary_button(ui, "Batch (100 ev)").clicked() {
                 *on_batch_run = true;
             }
 
-            ui.add_space(4.0);
             ui.separator();
-            ui.add_space(4.0);
 
-            // Flat virtual clock — inline label, no border frame
-            egui::Frame::new()
-                .fill(Theme::BG_CARD)
-                .stroke(Stroke::new(1.0, Theme::BORDER_COLOR))
-                .corner_radius(0)
-                .inner_margin(egui::Margin::symmetric(10, 4))
+            // Virtual clock chip — monospace, right-aligned group
+            Frame::new()
+                .fill(p.bg_base)
+                .stroke(Stroke::new(1.0, p.border))
+                .corner_radius(4)
+                .inner_margin(Margin::symmetric(10, 4))
                 .show(ui, |ui| {
-                    ui.label(
-                        RichText::new("CLOCK:")
-                            .size(9.5)
-                            .strong()
-                            .color(Theme::TEXT_MUTED),
-                    );
+                    ui.label(RichText::new("CLOCK").size(10.0).color(p.text_disabled));
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new(virtual_time_str)
                             .family(egui::FontFamily::Monospace)
-                            .size(12.5)
-                            .color(Theme::ACCENT_CYAN)
-                            .strong(),
+                            .size(13.0)
+                            .strong()
+                            .color(p.accent),
                     );
                 });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(RichText::new("💾 Save Experiment").color(Theme::TEXT_PRIMARY))
-                    .clicked()
-                {
+                if secondary_button(ui, "Save Experiment").clicked() {
                     *on_save_experiment = true;
                 }
             });

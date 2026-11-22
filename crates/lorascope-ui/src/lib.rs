@@ -5,6 +5,7 @@ pub mod navigation;
 pub mod theme;
 pub mod toolbar;
 pub mod views;
+pub mod widgets;
 
 pub mod prelude {
     pub use crate::bottom_panel::{BottomPanel, BottomTab};
@@ -23,5 +24,9 @@ pub mod prelude {
         settings::SettingsView,
         simulator::SimulatorView,
         topology::TopologyView,
+    };
+    pub use crate::widgets::{
+        card, icon_button, kv_row, primary_button, provenance_badge, secondary_button,
+        section_header, stat_tile, status_pill, Provenance, Status,
     };
 }
