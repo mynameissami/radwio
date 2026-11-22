@@ -37,7 +37,7 @@ impl PowerView {
                 egui::Frame::new()
                     .fill(Theme::BG_VOID)
                     .stroke(egui::Stroke::new(1.0, Theme::BORDER_SUBTLE))
-                    .corner_radius(6)
+                    .corner_radius(0)
                     .inner_margin(40)
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {

@@ -55,7 +55,7 @@ impl TopologyView {
             let (response, painter) = ui.allocate_painter(canvas_size, Sense::click_and_drag());
             let to_screen = response.rect;
 
-            // Fill canvas with deep dark void
+            // Fill canvas with flat panel color
             painter.rect_filled(to_screen, 0.0, Theme::BG_VOID);
 
             let coord_origin = to_screen.min;
@@ -67,23 +67,37 @@ impl TopologyView {
                 Pos2::new(to_screen.center().x, to_screen.center().y)
             };
 
-            // Draw Radar Concentric Range Rings centered on Coordinator
+            // Flat dot-grid background (no glowing rings)
+            let dot_spacing = 32.0_f32;
+            let dot_color = Color32::from_rgb(28, 36, 50);
+            let grid_x_start = to_screen.left() + (coord_pos.x - to_screen.left()) % dot_spacing;
+            let grid_y_start = to_screen.top() + (coord_pos.y - to_screen.top()) % dot_spacing;
+            let mut gx = grid_x_start;
+            while gx <= to_screen.right() {
+                let mut gy = grid_y_start;
+                while gy <= to_screen.bottom() {
+                    painter.circle_filled(Pos2::new(gx, gy), 1.0, dot_color);
+                    gy += dot_spacing;
+                }
+                gx += dot_spacing;
+            }
+
+            // Flat range rings (single pixel, no alpha fade)
             let range_radii = [80.0, 160.0, 240.0, 320.0];
-            let ring_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(38, 48, 66, 90));
+            let ring_stroke = Stroke::new(1.0, Color32::from_rgb(32, 42, 58));
             for &r in &range_radii {
                 painter.circle_stroke(coord_pos, r, ring_stroke);
-                // Range labels along the top axis
                 painter.text(
                     Pos2::new(coord_pos.x + 4.0, coord_pos.y - r + 3.0),
                     egui::Align2::LEFT_TOP,
                     format!("{:.0}m", r * 2.5),
                     FontId::monospace(9.0),
-                    Color32::from_rgba_unmultiplied(98, 114, 134, 140),
+                    Color32::from_rgb(60, 76, 96),
                 );
             }
 
-            // Crosshair lines through coordinator
-            let crosshair_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(38, 48, 66, 60));
+            // Flat crosshair lines
+            let crosshair_stroke = Stroke::new(1.0, Color32::from_rgb(32, 42, 58));
             painter.line_segment([Pos2::new(coord_pos.x, to_screen.top()), Pos2::new(coord_pos.x, to_screen.bottom())], crosshair_stroke);
             painter.line_segment([Pos2::new(to_screen.left(), coord_pos.y), Pos2::new(to_screen.right(), coord_pos.y)], crosshair_stroke);
 
@@ -105,11 +119,11 @@ impl TopologyView {
 
                     // Base link line
                     let link_color = if link.active {
-                        Color32::from_rgba_unmultiplied(45, 65, 95, 120)
+                        Color32::from_rgb(42, 72, 110)
                     } else {
-                        Color32::from_rgba_unmultiplied(35, 40, 50, 70)
+                        Color32::from_rgb(28, 36, 52)
                     };
-                    painter.line_segment([src_pos, coord_pos], Stroke::new(1.5, link_color));
+                    painter.line_segment([src_pos, coord_pos], Stroke::new(1.0, link_color));
 
                     // Check for active transmission along this link
                     for pkt in active_transmissions.values() {
@@ -124,18 +138,20 @@ impl TopologyView {
                                     src_pos.y + (coord_pos.y - src_pos.y) * progress,
                                 );
 
-                                // Sleek glowing pulse with radiating energy waves
-                                painter.line_segment([src_pos, packet_pos], Stroke::new(2.0, Color32::from_rgba_unmultiplied(0, 240, 255, 140)));
-                                painter.circle_filled(packet_pos, 5.0, Theme::ACCENT_CYAN);
-                                painter.circle_stroke(packet_pos, 9.0, Stroke::new(1.5, Color32::from_rgba_unmultiplied(0, 240, 255, 160)));
-                                painter.circle_stroke(packet_pos, 15.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 240, 255, 70)));
+                                // Flat pulse: solid accent line segment + filled square marker
+                                painter.line_segment([src_pos, packet_pos], Stroke::new(2.0, Theme::ACCENT_CYAN));
+                                painter.rect_filled(
+                                    Rect::from_center_size(packet_pos, Vec2::splat(8.0)),
+                                    0.0,
+                                    Theme::ACCENT_CYAN,
+                                );
 
-                                // Floating packet tag above pulse
+                                // Packet label above marker
                                 painter.text(
-                                    Pos2::new(packet_pos.x, packet_pos.y - 12.0),
+                                    Pos2::new(packet_pos.x, packet_pos.y - 10.0),
                                     egui::Align2::CENTER_BOTTOM,
-                                    format!("SF{} • #{:02}", pkt.header.spreading_factor.value(), pkt.header.sequence_number),
-                                    FontId::monospace(9.5),
+                                    format!("SF{} #{:02}", pkt.header.spreading_factor.value(), pkt.header.sequence_number),
+                                    FontId::monospace(9.0),
                                     Theme::ACCENT_CYAN,
                                 );
                             }
@@ -160,36 +176,49 @@ impl TopologyView {
                     clicked_node = Some(node.id);
                 }
 
-                // If Selected: Draw double pulsing cyan halo
+                // If Selected: flat outer square selection indicator (no halos)
                 if is_selected {
-                    painter.circle_stroke(node_pos, radius + 8.0, Stroke::new(1.5, Color32::from_rgba_unmultiplied(0, 240, 255, 100)));
-                    painter.circle_stroke(node_pos, radius + 4.0, Stroke::new(1.5, Color32::from_rgba_unmultiplied(0, 240, 255, 180)));
+                    let sel_rect = Rect::from_center_size(node_pos, Vec2::splat(radius * 2.0 + 10.0));
+                    painter.rect_stroke(
+                        sel_rect,
+                        0.0,
+                        Stroke::new(2.0, Theme::ACCENT_CYAN),
+                        egui::StrokeKind::Outside,
+                    );
                 }
 
-                // Node Base Colors
+                // Node Base Colors — flat fills
                 let (fill_color, border_color) = match node.status {
                     NodeStatus::Active => {
                         if node.is_gateway() {
-                            (Color32::from_rgb(14, 38, 58), Theme::ACCENT_CYAN)
+                            (Color32::from_rgb(18, 50, 76), Theme::ACCENT_CYAN)
                         } else {
-                            (Theme::BG_CARD, Theme::ACCENT_GREEN)
+                            (Color32::from_rgb(18, 44, 30), Theme::ACCENT_GREEN)
                         }
                     }
-                    NodeStatus::Sleeping => (Color32::from_rgb(38, 32, 18), Theme::ACCENT_AMBER),
-                    NodeStatus::Offline => (Color32::from_rgb(26, 28, 34), Theme::TEXT_MUTED),
+                    NodeStatus::Sleeping => (Color32::from_rgb(50, 42, 14), Theme::ACCENT_AMBER),
+                    NodeStatus::Offline => (Theme::BG_CARD, Theme::TEXT_MUTED),
                 };
 
-                // Draw Node Circle
-                painter.circle_filled(node_pos, radius, fill_color);
-                let stroke_width = if is_selected { 2.5 } else if is_hovered { 2.0 } else { 1.5 };
-                let final_stroke_color = if is_hovered && !is_selected { Color32::WHITE } else { border_color };
-                painter.circle_stroke(node_pos, radius, Stroke::new(stroke_width, final_stroke_color));
-
-                // If Gateway: Draw pulsing antenna radiating rings
-                if node.is_gateway() && node.status == NodeStatus::Active {
-                    painter.circle_stroke(node_pos, radius + 6.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 240, 255, 90)));
-                    painter.circle_stroke(node_pos, radius + 12.0, Stroke::new(0.8, Color32::from_rgba_unmultiplied(0, 240, 255, 40)));
+                // Draw Node — square for gateway, circle for end nodes (flat)
+                if node.is_gateway() {
+                    let gw_rect = Rect::from_center_size(node_pos, Vec2::splat(radius * 2.0));
+                    painter.rect_filled(gw_rect, 0.0, fill_color);
+                    painter.rect_stroke(
+                        gw_rect,
+                        0.0,
+                        Stroke::new(if is_selected { 2.0 } else { 1.5 }, border_color),
+                        egui::StrokeKind::Outside,
+                    );
+                } else {
+                    painter.circle_filled(node_pos, radius, fill_color);
+                    painter.circle_stroke(
+                        node_pos,
+                        radius,
+                        Stroke::new(if is_selected { 2.0 } else { 1.5 }, if is_hovered && !is_selected { Theme::TEXT_PRIMARY } else { border_color }),
+                    );
                 }
+                let final_stroke_color = if is_hovered && !is_selected { Theme::TEXT_PRIMARY } else { border_color };
 
                 // Central Node Icon
                 let icon_text = if node.is_gateway() { "GW" } else { "●" };
@@ -211,16 +240,16 @@ impl TopologyView {
                     if is_selected { Theme::ACCENT_CYAN } else { Theme::TEXT_PRIMARY },
                 );
 
-                // Hover Card Tooltip
+                // Hover Card Tooltip — flat, no corner radius
                 if is_hovered {
                     let tooltip_rect = Rect::from_min_size(
                         Pos2::new(node_pos.x + radius + 10.0, node_pos.y - 30.0),
                         Vec2::new(160.0, 72.0),
                     );
-                    painter.rect_filled(tooltip_rect, 6.0, Theme::BG_PANEL);
+                    painter.rect_filled(tooltip_rect, 0.0, Theme::BG_PANEL);
                     painter.rect_stroke(
                         tooltip_rect,
-                        6.0,
+                        0.0,
                         Stroke::new(1.0, Theme::BORDER_COLOR),
                         egui::StrokeKind::Outside,
                     );

@@ -118,11 +118,11 @@ impl NavigationSidebar {
             ui.separator();
             ui.add_space(8.0);
 
-            // Workspace Info Card
+            // Workspace Info Card — flat, border only on top
             egui::Frame::new()
                 .fill(Theme::BG_CARD)
-                .stroke(Stroke::new(1.0, Theme::BORDER_SUBTLE))
-                .corner_radius(6)
+                .stroke(Stroke::new(1.0, Theme::BORDER_COLOR))
+                .corner_radius(0)
                 .inner_margin(10)
                 .show(ui, |ui| {
                     ui.label(
@@ -163,21 +163,25 @@ impl NavigationSidebar {
             Theme::TEXT_PRIMARY
         };
 
-        let stroke = if is_selected {
-            Stroke::new(1.0, Theme::ACCENT_CYAN)
-        } else {
-            Stroke::NONE
-        };
-
+        // Flat: no border frame on item, left accent bar only when active
         egui::Frame::new()
             .fill(bg_color)
-            .stroke(stroke)
-            .corner_radius(6)
+            .stroke(Stroke::NONE)
+            .corner_radius(0)
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    // Left accent bar for selected item
                     if is_selected {
-                        ui.label(RichText::new("▎").size(12.0).color(Theme::ACCENT_CYAN));
+                        let rect = ui.available_rect_before_wrap();
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_size(
+                                rect.min - egui::vec2(8.0, 0.0),
+                                egui::vec2(3.0, rect.height() + 12.0),
+                            ),
+                            0.0,
+                            Theme::ACCENT_CYAN,
+                        );
                     }
                     let label_text = format!("{}  {}", section.icon(), section.title());
                     let resp = ui.add(

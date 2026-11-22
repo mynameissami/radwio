@@ -43,7 +43,7 @@ impl SignalMeter {
                     } else {
                         Color32::from_rgb(45, 55, 70)
                     };
-                    painter.rect_filled(bar_rect, 1.0, color);
+                    painter.rect_filled(bar_rect, 0.0, color);
                 }
 
                 ui.add_space(2.0);

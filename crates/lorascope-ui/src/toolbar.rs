@@ -107,11 +107,11 @@ impl TopToolbar {
             ui.separator();
             ui.add_space(4.0);
 
-            // Digital Clock Style Virtual Time Indicator
+            // Flat virtual clock — inline label, no border frame
             egui::Frame::new()
-                .fill(Theme::BG_VOID)
+                .fill(Theme::BG_CARD)
                 .stroke(Stroke::new(1.0, Theme::BORDER_COLOR))
-                .corner_radius(4)
+                .corner_radius(0)
                 .inner_margin(egui::Margin::symmetric(10, 4))
                 .show(ui, |ui| {
                     ui.label(

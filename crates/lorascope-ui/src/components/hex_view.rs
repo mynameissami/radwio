@@ -15,7 +15,7 @@ impl HexViewer {
             egui::Frame::new()
                 .fill(Theme::BG_VOID)
                 .stroke(egui::Stroke::new(1.0, Theme::BORDER_COLOR))
-                .corner_radius(4)
+                .corner_radius(0)
                 .inner_margin(8)
                 .show(ui, |ui| {
                     ui.vertical(|ui| {

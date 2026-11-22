@@ -15,7 +15,7 @@ impl MetricTile {
         egui::Frame::new()
             .fill(Theme::BG_CARD)
             .stroke(Stroke::new(1.0, Theme::BORDER_COLOR))
-            .corner_radius(8)
+            .corner_radius(0)
             .inner_margin(12)
             .show(ui, |ui| {
                 ui.vertical(|ui| {
@@ -38,14 +38,13 @@ impl MetricTile {
                         );
                         let painter = ui.painter();
 
-                        // Background track
-                        painter.rect_filled(rect, 2.0, Color32::from_rgb(30, 36, 48));
+                        // Flat track + fill — no rounded ends
+                        painter.rect_filled(rect, 0.0, Color32::from_rgb(26, 33, 46));
 
-                        // Foreground progress
                         let filled_width = (bar_width * ratio.clamp(0.0, 1.0)).max(2.0);
                         let fill_rect =
                             Rect::from_min_size(rect.min, Vec2::new(filled_width, bar_height));
-                        painter.rect_filled(fill_rect, 2.0, accent);
+                        painter.rect_filled(fill_rect, 0.0, accent);
                     }
 
                     ui.add_space(4.0);

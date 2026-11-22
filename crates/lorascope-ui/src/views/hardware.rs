@@ -73,7 +73,7 @@ impl HardwareView {
                 egui::Frame::new()
                     .fill(Theme::BG_VOID)
                     .stroke(egui::Stroke::new(1.0, Theme::BORDER_SUBTLE))
-                    .corner_radius(4)
+                    .corner_radius(0)
                     .inner_margin(10)
                     .show(ui, |ui| {
                         let status_msg = if *is_connected {

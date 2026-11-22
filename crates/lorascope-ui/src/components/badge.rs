@@ -12,33 +12,29 @@ pub enum BadgeKind {
 
 impl BadgeKind {
     pub fn colors(&self) -> (Color32, Color32, Color32) {
-        // (background, border, text)
+        // Flat solid fills: (background, border, text)
         match self {
             Self::Success => (
-                Color32::from_rgba_unmultiplied(0, 230, 118, 30),
-                Color32::from_rgba_unmultiplied(0, 230, 118, 120),
+                Color32::from_rgb(22, 60, 36),
+                Color32::from_rgb(34, 100, 58),
                 Theme::ACCENT_GREEN,
             ),
             Self::Warning => (
-                Color32::from_rgba_unmultiplied(255, 179, 0, 30),
-                Color32::from_rgba_unmultiplied(255, 179, 0, 120),
+                Color32::from_rgb(60, 48, 10),
+                Color32::from_rgb(100, 80, 16),
                 Theme::ACCENT_AMBER,
             ),
             Self::Error => (
-                Color32::from_rgba_unmultiplied(255, 42, 85, 30),
-                Color32::from_rgba_unmultiplied(255, 42, 85, 120),
+                Color32::from_rgb(60, 20, 20),
+                Color32::from_rgb(100, 40, 40),
                 Theme::ACCENT_RED,
             ),
             Self::Info => (
-                Color32::from_rgba_unmultiplied(0, 229, 255, 30),
-                Color32::from_rgba_unmultiplied(0, 229, 255, 120),
+                Color32::from_rgb(14, 50, 72),
+                Color32::from_rgb(26, 80, 110),
                 Theme::ACCENT_CYAN,
             ),
-            Self::Neutral => (
-                Color32::from_rgba_unmultiplied(144, 164, 174, 25),
-                Color32::from_rgba_unmultiplied(144, 164, 174, 80),
-                Theme::TEXT_SECONDARY,
-            ),
+            Self::Neutral => (Theme::BG_CARD, Theme::BORDER_COLOR, Theme::TEXT_SECONDARY),
         }
     }
 }
@@ -51,7 +47,7 @@ impl Badge {
         egui::Frame::new()
             .fill(bg)
             .stroke(Stroke::new(1.0, border))
-            .corner_radius(4)
+            .corner_radius(0)
             .inner_margin(egui::Margin::symmetric(6, 2))
             .show(ui, |ui| {
                 ui.label(RichText::new(text.into()).size(10.5).strong().color(fg));
@@ -63,11 +59,11 @@ impl Badge {
         egui::Frame::new()
             .fill(bg)
             .stroke(Stroke::new(1.0, border))
-            .corner_radius(10)
+            .corner_radius(0)
             .inner_margin(egui::Margin::symmetric(8, 3))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").size(8.0).color(fg));
+                    ui.label(RichText::new("▪").size(8.0).color(fg));
                     ui.add_space(2.0);
                     ui.label(RichText::new(text.into()).size(10.5).strong().color(fg));
                 });
