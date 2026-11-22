@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lorascope-domain",
+    "crates/lorascope-simulation",
+    "crates/lorascope-storage",
+    "crates/lorascope-ui",
+    "crates/lorascope-app",
+    "crates/lorascope-hardware",
+    "crates/lorascope-analytics",
+    "crates/lorascope-import",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["LoRaScope Contributors"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/lorascope/lorascope"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.28", features = ["v4", "serde"] }
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+crossbeam-channel = "0.5"
+rand = "0.8"
+rand_chacha = "0.3"
+rusqlite = { version = "0.40", features = ["bundled"] }
+eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.36.2"
+egui_extras = "0.36.2"
+
+lorascope-domain = { path = "crates/lorascope-domain" }
+lorascope-simulation = { path = "crates/lorascope-simulation" }
+lorascope-storage = { path = "crates/lorascope-storage" }
+lorascope-ui = { path = "crates/lorascope-ui" }
+lorascope-hardware = { path = "crates/lorascope-hardware" }
+lorascope-analytics = { path = "crates/lorascope-analytics" }
+lorascope-import = { path = "crates/lorascope-import" }

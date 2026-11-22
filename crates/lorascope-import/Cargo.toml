@@ -1,0 +1,11 @@
+[package]
+name = "lorascope-import"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+lorascope-domain = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
