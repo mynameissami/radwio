@@ -1,5 +1,6 @@
+use crate::components::{Badge, BadgeKind};
 use crate::theme::Theme;
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Stroke, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -23,70 +24,25 @@ impl TopToolbar {
         hardware_connected: bool,
     ) {
         ui.horizontal(|ui| {
-            // Mode Indicator
-            egui::Frame::new()
-                .fill(Theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, Theme::BORDER_COLOR))
-                .corner_radius(4)
-                .inner_margin(egui::Margin::symmetric(8, 4))
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new("MODE:")
-                            .size(11.0)
-                            .color(Theme::TEXT_MUTED)
-                            .strong(),
-                    );
-                    ui.label(
-                        RichText::new("Simulation")
-                            .size(11.0)
-                            .color(Theme::ACCENT_CYAN)
-                            .strong(),
-                    );
-                });
+            // Mode Status Badge
+            Badge::dot(ui, "Simulation Mode", BadgeKind::Info);
 
-            // Hardware Connection Status Pill
-            egui::Frame::new()
-                .fill(if hardware_connected {
-                    Color32::from_rgb(18, 48, 30)
-                } else {
-                    Color32::from_rgb(45, 24, 28)
-                })
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    if hardware_connected {
-                        Theme::ACCENT_GREEN
-                    } else {
-                        Theme::BORDER_COLOR
-                    },
-                ))
-                .corner_radius(4)
-                .inner_margin(egui::Margin::symmetric(8, 4))
-                .show(ui, |ui| {
-                    let text = if hardware_connected {
-                        "● Wio-E5: Connected"
-                    } else {
-                        "○ Hardware: Disconnected"
-                    };
-                    let color = if hardware_connected {
-                        Theme::ACCENT_GREEN
-                    } else {
-                        Theme::TEXT_MUTED
-                    };
-                    ui.label(RichText::new(text).size(11.0).color(color));
-                });
+            // Hardware Connection Status Badge
+            if hardware_connected {
+                Badge::dot(ui, "Wio-E5: Connected", BadgeKind::Success);
+            } else {
+                Badge::dot(ui, "Hardware: Disconnected", BadgeKind::Neutral);
+            }
 
+            ui.add_space(4.0);
             ui.separator();
+            ui.add_space(4.0);
 
             // Simulation Playback Controls
-            let play_btn_text = if *playback == PlaybackState::Running {
-                "⏸ Pause"
+            let (play_btn_text, play_btn_color) = if *playback == PlaybackState::Running {
+                ("⏸  Pause", Theme::ACCENT_AMBER)
             } else {
-                "▶ Run"
-            };
-            let play_btn_color = if *playback == PlaybackState::Running {
-                Theme::ACCENT_AMBER
-            } else {
-                Theme::ACCENT_GREEN
+                ("▶  Run", Theme::ACCENT_GREEN)
             };
 
             if ui
@@ -102,26 +58,33 @@ impl TopToolbar {
             if ui
                 .add_enabled(
                     *playback == PlaybackState::Paused,
-                    egui::Button::new("⏭ Step"),
+                    egui::Button::new("⏭  Step"),
                 )
                 .clicked()
             {
                 *on_step = true;
             }
 
-            if ui.button("⏹ Reset").clicked() {
+            if ui.button("⏹  Reset").clicked() {
                 *on_reset = true;
                 *playback = PlaybackState::Paused;
             }
 
+            ui.add_space(4.0);
             ui.separator();
+            ui.add_space(4.0);
 
-            // Playback Speed Selector
-            ui.label(RichText::new("Speed:").size(11.0).color(Theme::TEXT_MUTED));
+            // Playback Speed Selector Pills
+            ui.label(
+                RichText::new("SPEED:")
+                    .size(10.0)
+                    .strong()
+                    .color(Theme::TEXT_MUTED),
+            );
             for &s in &[1.0, 2.0, 5.0, 10.0] {
                 let is_current = (*speed_factor - s).abs() < 0.1;
                 let text = format!("{:.0}x", s);
-                let btn = egui::Button::new(RichText::new(text).color(if is_current {
+                let btn = egui::Button::new(RichText::new(text).size(11.0).color(if is_current {
                     Theme::ACCENT_CYAN
                 } else {
                     Theme::TEXT_SECONDARY
@@ -131,32 +94,36 @@ impl TopToolbar {
                 }
             }
 
+            ui.add_space(4.0);
             // Batch Run Fast-Forward
             if ui
-                .button(RichText::new("⚡ Batch Run (100 ev)").color(Theme::ACCENT_PURPLE))
+                .button(RichText::new("⚡ Batch (100 ev)").color(Theme::ACCENT_PURPLE))
                 .clicked()
             {
                 *on_batch_run = true;
             }
 
+            ui.add_space(4.0);
             ui.separator();
+            ui.add_space(4.0);
 
-            // Virtual Time Display
+            // Digital Clock Style Virtual Time Indicator
             egui::Frame::new()
-                .fill(Theme::BG_DARK)
-                .stroke(egui::Stroke::new(1.0, Theme::BORDER_COLOR))
+                .fill(Theme::BG_VOID)
+                .stroke(Stroke::new(1.0, Theme::BORDER_COLOR))
                 .corner_radius(4)
                 .inner_margin(egui::Margin::symmetric(10, 4))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new("VIRTUAL TIME:")
-                            .size(10.0)
+                        RichText::new("CLOCK:")
+                            .size(9.5)
+                            .strong()
                             .color(Theme::TEXT_MUTED),
                     );
                     ui.label(
                         RichText::new(virtual_time_str)
                             .family(egui::FontFamily::Monospace)
-                            .size(12.0)
+                            .size(12.5)
                             .color(Theme::ACCENT_CYAN)
                             .strong(),
                     );

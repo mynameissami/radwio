@@ -2,6 +2,7 @@ use egui::{RichText, ScrollArea, Ui};
 use egui_extras::{Column, TableBuilder};
 use lorascope_domain::prelude::*;
 
+use crate::components::{Badge, BadgeKind, SignalMeter};
 use crate::theme::Theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,7 +24,7 @@ impl BottomPanel {
         selected_packet_id: &mut Option<PacketId>,
     ) {
         ui.vertical(|ui| {
-            // Tab Selector bar
+            // Tab Selector bar with badges
             ui.horizontal(|ui| {
                 ui.selectable_value(
                     current_tab,
@@ -35,18 +36,16 @@ impl BottomPanel {
                     BottomTab::EventLog,
                     format!("📋 Discrete Events ({})", events.len()),
                 );
-                ui.selectable_value(current_tab, BottomTab::Diagnostics, "🛠️ System Diagnostics");
+                ui.selectable_value(current_tab, BottomTab::Diagnostics, "🛠️ Diagnostics");
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("Provenance: Simulation")
-                            .size(10.0)
-                            .color(Theme::ACCENT_CYAN),
-                    );
+                    Badge::show(ui, "Provenance: Simulation", BadgeKind::Info);
                 });
             });
 
+            ui.add_space(2.0);
             ui.separator();
+            ui.add_space(2.0);
 
             match current_tab {
                 BottomTab::PacketLog => Self::show_packet_table(ui, packets, selected_packet_id),
@@ -63,8 +62,8 @@ impl BottomPanel {
     ) {
         if packets.is_empty() {
             ui.vertical_centered(|ui| {
-                ui.add_space(20.0);
-                ui.label(RichText::new("No packet transmissions recorded yet. Start simulation to generate traffic.").color(Theme::TEXT_MUTED));
+                ui.add_space(24.0);
+                ui.label(RichText::new("No packet transmissions captured yet. Run the simulation to view live traffic.").color(Theme::TEXT_MUTED));
             });
             return;
         }
@@ -73,15 +72,15 @@ impl BottomPanel {
             .striped(true)
             .resizable(true)
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::exact(80.0)) // ID
+            .column(Column::exact(85.0)) // ID
             .column(Column::exact(50.0)) // Seq
             .column(Column::exact(70.0)) // Time
             .column(Column::exact(80.0)) // Source
             .column(Column::exact(80.0)) // Dest
             .column(Column::exact(50.0)) // SF
             .column(Column::exact(70.0)) // Airtime
-            .column(Column::exact(90.0)) // Status
-            .column(Column::exact(75.0)) // RSSI
+            .column(Column::exact(95.0)) // Status
+            .column(Column::exact(130.0)) // RSSI / SNR
             .column(Column::remainder()) // Payload
             .header(20.0, |mut header| {
                 header.col(|ui| {
@@ -109,17 +108,16 @@ impl BottomPanel {
                     ui.label(RichText::new("Status").strong().size(11.0));
                 });
                 header.col(|ui| {
-                    ui.label(RichText::new("RSSI").strong().size(11.0));
+                    ui.label(RichText::new("Signal").strong().size(11.0));
                 });
                 header.col(|ui| {
                     ui.label(RichText::new("Payload Preview").strong().size(11.0));
                 });
             })
             .body(|mut body| {
-                // Show latest packets first
                 for p in packets.iter().rev().take(100) {
                     let is_selected = *selected_packet_id == Some(p.id);
-                    body.row(18.0, |mut row| {
+                    body.row(19.0, |mut row| {
                         row.col(|ui| {
                             let text = format!("{}", p.id);
                             if ui
@@ -135,7 +133,7 @@ impl BottomPanel {
                             }
                         });
                         row.col(|ui| {
-                            ui.label(format!("#{}", p.header.sequence_number));
+                            ui.label(format!("#{:03}", p.header.sequence_number));
                         });
                         row.col(|ui| {
                             ui.label(format!("{}ms", p.created_at_ms));
@@ -153,26 +151,17 @@ impl BottomPanel {
                             ui.label(format!("{:.1}ms", p.header.airtime_ms));
                         });
                         row.col(|ui| {
-                            let (badge_text, badge_color) = match p.status {
-                                PacketStatus::Delivered => ("Delivered", Theme::ACCENT_GREEN),
-                                PacketStatus::Lost => ("Lost", Theme::ACCENT_RED),
-                                PacketStatus::Transmitting => ("In Flight", Theme::ACCENT_AMBER),
-                                PacketStatus::Collided => ("Collided", Theme::ACCENT_PURPLE),
-                                PacketStatus::Created => ("Created", Theme::TEXT_SECONDARY),
+                            let (badge_text, kind) = match p.status {
+                                PacketStatus::Delivered => ("Delivered", BadgeKind::Success),
+                                PacketStatus::Lost => ("Lost", BadgeKind::Error),
+                                PacketStatus::Transmitting => ("In Flight", BadgeKind::Warning),
+                                PacketStatus::Collided => ("Collided", BadgeKind::Neutral),
+                                PacketStatus::Created => ("Created", BadgeKind::Neutral),
                             };
-                            ui.label(
-                                RichText::new(badge_text)
-                                    .size(11.0)
-                                    .color(badge_color)
-                                    .strong(),
-                            );
+                            Badge::show(ui, badge_text, kind);
                         });
                         row.col(|ui| {
-                            if let Some(rssi) = p.rssi_dbm {
-                                ui.label(format!("{:.0}dBm", rssi));
-                            } else {
-                                ui.label("-");
-                            }
+                            SignalMeter::show(ui, p.rssi_dbm, p.snr_db);
                         });
                         row.col(|ui| {
                             ui.label(
@@ -211,29 +200,29 @@ impl BottomPanel {
                             .color(Theme::ACCENT_CYAN),
                     );
 
-                    let (type_name, color) = match &record.event {
+                    let (type_name, kind) = match &record.event {
                         SimulationEvent::PacketCreated { .. } => {
-                            ("PacketCreated", Theme::TEXT_PRIMARY)
+                            ("PacketCreated", BadgeKind::Neutral)
                         }
                         SimulationEvent::TransmissionStarted { .. } => {
-                            ("TransmissionStarted", Theme::ACCENT_AMBER)
+                            ("TransmissionStarted", BadgeKind::Warning)
                         }
                         SimulationEvent::TransmissionCompleted { .. } => {
-                            ("TransmissionCompleted", Theme::TEXT_SECONDARY)
+                            ("TransmissionCompleted", BadgeKind::Neutral)
                         }
                         SimulationEvent::PacketReceived { .. } => {
-                            ("PacketReceived", Theme::ACCENT_GREEN)
+                            ("PacketReceived", BadgeKind::Success)
                         }
-                        SimulationEvent::PacketLost { .. } => ("PacketLost", Theme::ACCENT_RED),
+                        SimulationEvent::PacketLost { .. } => ("PacketLost", BadgeKind::Error),
                         SimulationEvent::CollisionDetected { .. } => {
-                            ("CollisionDetected", Theme::ACCENT_PURPLE)
+                            ("CollisionDetected", BadgeKind::Error)
                         }
                         SimulationEvent::NodeStatusChanged { .. } => {
-                            ("NodeStatusChanged", Theme::ACCENT_BLUE)
+                            ("NodeStatusChanged", BadgeKind::Info)
                         }
                     };
 
-                    ui.label(RichText::new(type_name).strong().size(11.0).color(color));
+                    Badge::show(ui, type_name, kind);
 
                     match &record.event {
                         SimulationEvent::PacketCreated { node_id, seq, .. } => {

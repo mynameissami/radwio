@@ -1,5 +1,5 @@
 use crate::theme::Theme;
-use egui::{Color32, RichText, Ui};
+use egui::{Color32, RichText, Stroke, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NavigationSection {
@@ -43,20 +43,6 @@ impl NavigationSection {
             Self::Settings => "⚙️",
         }
     }
-
-    pub fn all() -> &'static [NavigationSection] {
-        &[
-            Self::Dashboard,
-            Self::Topology,
-            Self::Simulator,
-            Self::PacketAnalyzer,
-            Self::Hardware,
-            Self::Experiments,
-            Self::PowerAnalysis,
-            Self::Reports,
-            Self::Settings,
-        ]
-    }
 }
 
 pub struct NavigationSidebar;
@@ -64,8 +50,8 @@ pub struct NavigationSidebar;
 impl NavigationSidebar {
     pub fn show(ui: &mut Ui, current: &mut NavigationSection) {
         ui.vertical(|ui| {
-            // App Brand Header
-            ui.add_space(10.0);
+            // App Brand Header with subtle glowing border
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("📡").size(24.0));
                 ui.vertical(|ui| {
@@ -83,52 +69,49 @@ impl NavigationSidebar {
                 });
             });
 
-            ui.add_space(12.0);
+            ui.add_space(10.0);
             ui.separator();
             ui.add_space(8.0);
 
+            // Category 1: Analyze & Simulate
             ui.label(
-                RichText::new("NAVIGATION")
-                    .size(10.0)
+                RichText::new("SIMULATE & ANALYZE")
+                    .size(9.5)
                     .strong()
                     .color(Theme::TEXT_MUTED),
             );
             ui.add_space(4.0);
 
-            for section in NavigationSection::all() {
-                let is_selected = *current == *section;
-                let bg_color = if is_selected {
-                    Theme::BG_CARD
-                } else {
-                    Color32::TRANSPARENT
-                };
+            for section in &[
+                NavigationSection::Dashboard,
+                NavigationSection::Topology,
+                NavigationSection::Simulator,
+                NavigationSection::PacketAnalyzer,
+            ] {
+                Self::render_nav_item(ui, section, current);
+            }
 
-                let text_color = if is_selected {
-                    Theme::ACCENT_CYAN
-                } else {
-                    Theme::TEXT_PRIMARY
-                };
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
 
-                egui::Frame::new()
-                    .fill(bg_color)
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .show(ui, |ui| {
-                        let label_text = format!("{}  {}", section.icon(), section.title());
-                        let resp = ui.add(
-                            egui::Label::new(
-                                RichText::new(label_text)
-                                    .size(13.0)
-                                    .color(text_color)
-                                    .strong(),
-                            )
-                            .sense(egui::Sense::click()),
-                        );
-                        if resp.clicked() {
-                            *current = *section;
-                        }
-                    });
-                ui.add_space(2.0);
+            // Category 2: Hardware & Lab
+            ui.label(
+                RichText::new("LAB & PERSISTENCE")
+                    .size(9.5)
+                    .strong()
+                    .color(Theme::TEXT_MUTED),
+            );
+            ui.add_space(4.0);
+
+            for section in &[
+                NavigationSection::Hardware,
+                NavigationSection::Experiments,
+                NavigationSection::PowerAnalysis,
+                NavigationSection::Reports,
+                NavigationSection::Settings,
+            ] {
+                Self::render_nav_item(ui, section, current);
             }
 
             ui.add_space(20.0);
@@ -138,7 +121,7 @@ impl NavigationSidebar {
             // Workspace Info Card
             egui::Frame::new()
                 .fill(Theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, Theme::BORDER_COLOR))
+                .stroke(Stroke::new(1.0, Theme::BORDER_SUBTLE))
                 .corner_radius(6)
                 .inner_margin(10)
                 .show(ui, |ui| {
@@ -150,16 +133,67 @@ impl NavigationSidebar {
                     );
                     ui.label(
                         RichText::new("LoRa Lab Alpha")
-                            .size(11.0)
+                            .size(11.5)
                             .strong()
                             .color(Theme::TEXT_PRIMARY),
                     );
-                    ui.label(
-                        RichText::new("SQLite: lorascope.db")
-                            .size(10.0)
-                            .color(Theme::TEXT_SECONDARY),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("●").size(8.0).color(Theme::ACCENT_GREEN));
+                        ui.label(
+                            RichText::new("SQLite: lorascope.db")
+                                .size(10.0)
+                                .color(Theme::TEXT_SECONDARY),
+                        );
+                    });
                 });
         });
+    }
+
+    fn render_nav_item(ui: &mut Ui, section: &NavigationSection, current: &mut NavigationSection) {
+        let is_selected = *current == *section;
+        let bg_color = if is_selected {
+            Theme::BG_CARD_HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+
+        let text_color = if is_selected {
+            Theme::ACCENT_CYAN
+        } else {
+            Theme::TEXT_PRIMARY
+        };
+
+        let stroke = if is_selected {
+            Stroke::new(1.0, Theme::ACCENT_CYAN)
+        } else {
+            Stroke::NONE
+        };
+
+        egui::Frame::new()
+            .fill(bg_color)
+            .stroke(stroke)
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if is_selected {
+                        ui.label(RichText::new("▎").size(12.0).color(Theme::ACCENT_CYAN));
+                    }
+                    let label_text = format!("{}  {}", section.icon(), section.title());
+                    let resp = ui.add(
+                        egui::Label::new(
+                            RichText::new(label_text)
+                                .size(12.5)
+                                .color(text_color)
+                                .strong(),
+                        )
+                        .sense(egui::Sense::click()),
+                    );
+                    if resp.clicked() {
+                        *current = *section;
+                    }
+                });
+            });
+        ui.add_space(2.0);
     }
 }

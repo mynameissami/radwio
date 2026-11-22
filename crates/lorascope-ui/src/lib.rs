@@ -1,4 +1,5 @@
 pub mod bottom_panel;
+pub mod components;
 pub mod inspector;
 pub mod navigation;
 pub mod theme;
@@ -7,6 +8,7 @@ pub mod views;
 
 pub mod prelude {
     pub use crate::bottom_panel::{BottomPanel, BottomTab};
+    pub use crate::components::{Badge, BadgeKind, Card, HexViewer, MetricTile, SignalMeter};
     pub use crate::inspector::RightInspector;
     pub use crate::navigation::{NavigationSection, NavigationSidebar};
     pub use crate::theme::Theme;

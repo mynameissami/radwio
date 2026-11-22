@@ -1,6 +1,7 @@
 use egui::{RichText, Ui};
 use lorascope_domain::prelude::*;
 
+use crate::components::{Badge, BadgeKind, HexViewer, SignalMeter};
 use crate::theme::Theme;
 
 pub struct RightInspector;
@@ -9,7 +10,14 @@ impl RightInspector {
     pub fn show(ui: &mut Ui, selected_node: Option<&mut Node>, selected_packet: Option<&Packet>) {
         ui.vertical(|ui| {
             ui.add_space(6.0);
-            ui.label(RichText::new("PROPERTIES INSPECTOR").size(11.0).strong().color(Theme::TEXT_MUTED));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("PROPERTIES INSPECTOR").size(11.0).strong().color(Theme::TEXT_MUTED));
+                if selected_node.is_some() {
+                    Badge::show(ui, "Node View", BadgeKind::Info);
+                } else if selected_packet.is_some() {
+                    Badge::show(ui, "Packet View", BadgeKind::Warning);
+                }
+            });
             ui.separator();
             ui.add_space(4.0);
 
@@ -19,12 +27,13 @@ impl RightInspector {
                 Self::show_packet_inspector(ui, packet);
             } else {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(40.0);
-                    ui.label(RichText::new("🔍").size(28.0));
+                    ui.add_space(50.0);
+                    ui.label(RichText::new("🔍").size(32.0));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("No element selected").size(12.0).color(Theme::TEXT_MUTED));
+                    ui.label(RichText::new("No Selection").size(13.0).strong().color(Theme::TEXT_PRIMARY));
+                    ui.add_space(4.0);
                     ui.label(
-                        RichText::new("Click a node in the 2D topology or select a packet in the table to inspect properties.")
+                        RichText::new("Click a node on the 2D canvas or select a packet from the table to inspect details.")
                             .size(11.0)
                             .color(Theme::TEXT_MUTED),
                     );
@@ -41,6 +50,12 @@ impl RightInspector {
                     .strong()
                     .color(Theme::ACCENT_CYAN),
             );
+            let (status_text, kind) = match node.status {
+                NodeStatus::Active => ("Active", BadgeKind::Success),
+                NodeStatus::Sleeping => ("Sleeping", BadgeKind::Warning),
+                NodeStatus::Offline => ("Offline", BadgeKind::Error),
+            };
+            Badge::dot(ui, status_text, kind);
         });
         ui.label(
             RichText::new(format!("ID: Node-{} • Role: {:?}", node.id.0, node.role))
@@ -53,7 +68,7 @@ impl RightInspector {
             .num_columns(2)
             .spacing([12.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Status:");
+                ui.label("Status State:");
                 egui::ComboBox::from_id_salt("node_status_cb")
                     .selected_text(format!("{:?}", node.status))
                     .show_ui(ui, |ui| {
@@ -102,7 +117,7 @@ impl RightInspector {
                     );
                     ui.end_row();
 
-                    ui.label("Loss Rate:");
+                    ui.label("Packet Loss:");
                     let mut loss_pct = (node.packet_loss_rate * 100.0).round() as u32;
                     if ui
                         .add(egui::Slider::new(&mut loss_pct, 0..=100).suffix("%"))
@@ -169,8 +184,12 @@ impl RightInspector {
                     });
                 ui.end_row();
 
-                ui.label("Tx Power (dBm):");
-                ui.add(egui::DragValue::new(&mut node.tx_power_dbm).range(2..=22));
+                ui.label("Tx Power:");
+                ui.add(
+                    egui::DragValue::new(&mut node.tx_power_dbm)
+                        .range(2..=22)
+                        .suffix(" dBm"),
+                );
                 ui.end_row();
 
                 ui.label("Time on Air (20B):");
@@ -185,30 +204,29 @@ impl RightInspector {
     }
 
     fn show_packet_inspector(ui: &mut Ui, packet: &Packet) {
-        ui.label(
-            RichText::new(format!("📦 Packet {}", packet.id))
-                .size(15.0)
-                .strong()
-                .color(Theme::ACCENT_CYAN),
-        );
-        ui.label(
-            RichText::new(format!("Status: {:?}", packet.status))
-                .size(12.0)
-                .color(match packet.status {
-                    PacketStatus::Delivered => Theme::ACCENT_GREEN,
-                    PacketStatus::Lost => Theme::ACCENT_RED,
-                    PacketStatus::Transmitting => Theme::ACCENT_AMBER,
-                    PacketStatus::Collided => Theme::ACCENT_PURPLE,
-                    PacketStatus::Created => Theme::TEXT_SECONDARY,
-                }),
-        );
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("📦 Packet {}", packet.id))
+                    .size(15.0)
+                    .strong()
+                    .color(Theme::ACCENT_CYAN),
+            );
+            let (status_text, kind) = match packet.status {
+                PacketStatus::Delivered => ("Delivered", BadgeKind::Success),
+                PacketStatus::Lost => ("Lost", BadgeKind::Error),
+                PacketStatus::Transmitting => ("In Flight", BadgeKind::Warning),
+                PacketStatus::Collided => ("Collided", BadgeKind::Neutral),
+                PacketStatus::Created => ("Created", BadgeKind::Neutral),
+            };
+            Badge::show(ui, status_text, kind);
+        });
         ui.add_space(8.0);
 
         egui::Grid::new("packet_props_grid")
             .num_columns(2)
             .spacing([12.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Source:");
+                ui.label("Source Node:");
                 ui.label(RichText::new(format!("{}", packet.header.source_id)).strong());
                 ui.end_row();
 
@@ -216,8 +234,8 @@ impl RightInspector {
                 ui.label(RichText::new(format!("{}", packet.header.destination_id)).strong());
                 ui.end_row();
 
-                ui.label("Seq Number:");
-                ui.label(RichText::new(format!("#{}", packet.header.sequence_number)).strong());
+                ui.label("Sequence Number:");
+                ui.label(RichText::new(format!("#{:03}", packet.header.sequence_number)).strong());
                 ui.end_row();
 
                 ui.label("Spreading Factor:");
@@ -225,7 +243,10 @@ impl RightInspector {
                 ui.end_row();
 
                 ui.label("Time on Air:");
-                ui.label(format!("{:.2} ms", packet.header.airtime_ms));
+                ui.label(
+                    RichText::new(format!("{:.2} ms", packet.header.airtime_ms))
+                        .color(Theme::ACCENT_CYAN),
+                );
                 ui.end_row();
 
                 ui.label("Created At:");
@@ -238,74 +259,27 @@ impl RightInspector {
                     ui.end_row();
 
                     if let Some(start) = packet.transmission_start_ms {
-                        ui.label("Total Latency:");
+                        ui.label("Latency:");
                         ui.label(format!("{} ms", comp.saturating_sub(start)));
                         ui.end_row();
                     }
                 }
 
-                if let Some(rssi) = packet.rssi_dbm {
-                    ui.label("RSSI:");
-                    ui.label(RichText::new(format!("{:.1} dBm", rssi)).color(Theme::ACCENT_CYAN));
-                    ui.end_row();
-                }
-
-                if let Some(snr) = packet.snr_db {
-                    ui.label("SNR:");
-                    ui.label(RichText::new(format!("{:.1} dB", snr)).color(Theme::ACCENT_CYAN));
-                    ui.end_row();
-                }
+                ui.label("Signal Quality:");
+                SignalMeter::show(ui, packet.rssi_dbm, packet.snr_db);
+                ui.end_row();
             });
 
         ui.add_space(10.0);
         ui.label(
-            RichText::new("Payload Data")
+            RichText::new("Payload Data Inspection")
                 .size(12.0)
                 .strong()
                 .color(Theme::TEXT_PRIMARY),
         );
         ui.separator();
-
-        ui.label(
-            RichText::new("String View:")
-                .size(10.0)
-                .color(Theme::TEXT_MUTED),
-        );
-        egui::Frame::new()
-            .fill(Theme::BG_DARK)
-            .corner_radius(4)
-            .inner_margin(6)
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(&packet.payload_preview)
-                        .family(egui::FontFamily::Monospace)
-                        .size(11.0)
-                        .color(Theme::TEXT_PRIMARY),
-                );
-            });
-
         ui.add_space(4.0);
-        ui.label(
-            RichText::new("Hex Dump:")
-                .size(10.0)
-                .color(Theme::TEXT_MUTED),
-        );
-        let hex_view: String = packet
-            .payload
-            .iter()
-            .map(|b| format!("{:02X} ", b))
-            .collect();
-        egui::Frame::new()
-            .fill(Theme::BG_DARK)
-            .corner_radius(4)
-            .inner_margin(6)
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(hex_view)
-                        .family(egui::FontFamily::Monospace)
-                        .size(10.0)
-                        .color(Theme::ACCENT_CYAN),
-                );
-            });
+
+        HexViewer::show(ui, &packet.payload);
     }
 }

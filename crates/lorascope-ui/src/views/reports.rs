@@ -2,6 +2,7 @@ use egui::{RichText, Ui};
 use lorascope_analytics::PacketStats;
 use lorascope_domain::prelude::*;
 
+use crate::components::{Badge, BadgeKind, Card, MetricTile};
 use crate::theme::Theme;
 
 pub struct ReportsView;
@@ -9,56 +10,69 @@ pub struct ReportsView;
 impl ReportsView {
     pub fn show(ui: &mut Ui, stats: &PacketStats, _packets: &[Packet]) {
         ui.vertical(|ui| {
-            ui.label(RichText::new("Reports & Experiment Export").size(16.0).strong().color(Theme::TEXT_PRIMARY));
-            ui.label(RichText::new("Export reproducible simulation data and metrics for engineering research (Phase 8 Foundation)").size(11.0).color(Theme::TEXT_MUTED));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Reports & Research Export").size(16.0).strong().color(Theme::TEXT_PRIMARY));
+                Badge::show(ui, "Phase 8 Foundation", BadgeKind::Info);
+            });
             ui.separator();
             ui.add_space(8.0);
 
-            egui::Frame::new()
-                .fill(Theme::BG_CARD)
-                .stroke(egui::Stroke::new(1.0, Theme::BORDER_COLOR))
-                .corner_radius(6)
-                .inner_margin(14)
-                .show(ui, |ui| {
-                    ui.label(RichText::new("Active Run Summary").strong().size(13.0).color(Theme::ACCENT_CYAN));
-                    ui.add_space(6.0);
+            // Summary Metrics
+            ui.columns(4, |cols| {
+                MetricTile::show(
+                    &mut cols[0],
+                    "Total Packets",
+                    &format!("{}", stats.total_transmitted),
+                    "Uplink frames",
+                    Theme::TEXT_PRIMARY,
+                    None,
+                );
+                MetricTile::show(
+                    &mut cols[1],
+                    "Delivered",
+                    &format!("{}", stats.total_received),
+                    &format!("{:.1}% delivery ratio", stats.delivery_ratio * 100.0),
+                    Theme::ACCENT_GREEN,
+                    Some(stats.delivery_ratio as f32),
+                );
+                MetricTile::show(
+                    &mut cols[2],
+                    "Lost / Collided",
+                    &format!("{}", stats.total_lost + stats.total_collided),
+                    &format!("{:.1}% loss ratio", stats.loss_ratio * 100.0),
+                    Theme::ACCENT_RED,
+                    Some(stats.loss_ratio as f32),
+                );
+                MetricTile::show(
+                    &mut cols[3],
+                    "Total Airtime",
+                    &format!("{:.1} ms", stats.total_airtime_ms),
+                    &format!("Avg Latency: {:.1} ms", stats.average_latency_ms),
+                    Theme::ACCENT_CYAN,
+                    None,
+                );
+            });
 
-                    egui::Grid::new("reports_summary_grid").num_columns(2).spacing([20.0, 6.0]).show(ui, |ui| {
-                        ui.label("Total Transmissions:");
-                        ui.label(RichText::new(format!("{}", stats.total_transmitted)).strong());
-                        ui.end_row();
+            ui.add_space(14.0);
 
-                        ui.label("Packets Delivered:");
-                        ui.label(RichText::new(format!("{}", stats.total_received)).strong().color(Theme::ACCENT_GREEN));
-                        ui.end_row();
+            Card::show(ui, "Export Datasets for Scientific Publication", "📑", Some(Theme::ACCENT_CYAN), |ui| {
+                ui.label(
+                    RichText::new("Generate standardized data files preserving full experiment configuration, random seed, and packet event history.")
+                        .size(10.5)
+                        .color(Theme::TEXT_MUTED),
+                );
+                ui.add_space(10.0);
 
-                        ui.label("Packets Lost:");
-                        ui.label(RichText::new(format!("{}", stats.total_lost)).strong().color(Theme::ACCENT_RED));
-                        ui.end_row();
-
-                        ui.label("Delivery Ratio:");
-                        ui.label(RichText::new(format!("{:.2}%", stats.delivery_ratio * 100.0)).strong().color(Theme::ACCENT_CYAN));
-                        ui.end_row();
-
-                        ui.label("Average Latency:");
-                        ui.label(RichText::new(format!("{:.1} ms", stats.average_latency_ms)).strong());
-                        ui.end_row();
-
-                        ui.label("Total Airtime Used:");
-                        ui.label(RichText::new(format!("{:.1} ms", stats.total_airtime_ms)).strong());
-                        ui.end_row();
-                    });
-
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(RichText::new("📥 Export Packets as CSV").color(Theme::TEXT_PRIMARY)).clicked() {
-                            // CSV export
-                        }
-                        if ui.button(RichText::new("📥 Export Experiment JSON").color(Theme::ACCENT_CYAN)).clicked() {
-                            // JSON export
-                        }
-                    });
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("📥 Export Packets (CSV)").color(Theme::TEXT_PRIMARY).strong()).clicked() {
+                        // Export CSV
+                    }
+                    if ui.button(RichText::new("📥 Export Full Experiment (JSON)").color(Theme::ACCENT_CYAN).strong()).clicked() {
+                        // Export JSON
+                    }
                 });
+            });
         });
     }
 }
