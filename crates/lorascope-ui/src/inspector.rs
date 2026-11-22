@@ -32,32 +32,36 @@ impl RightInspector {
             ui.separator();
             ui.add_space(8.0);
 
-            if let Some(node) = selected_node {
-                Self::show_node(ui, node);
-            } else if let Some(packet) = selected_packet {
-                Self::show_packet(ui, packet);
-            } else {
-                // Empty state
-                ui.vertical_centered(|ui| {
-                    ui.add_space(60.0);
-                    ui.label(RichText::new("—").size(32.0).color(p.text_disabled));
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new("Nothing selected")
-                            .size(14.0)
-                            .strong()
-                            .color(p.text_primary),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(
-                            "Click a node on the topology canvas or a packet row to inspect.",
-                        )
-                        .size(12.0)
-                        .color(p.text_secondary),
-                    );
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if let Some(node) = selected_node {
+                        Self::show_node(ui, node);
+                    } else if let Some(packet) = selected_packet {
+                        Self::show_packet(ui, packet);
+                    } else {
+                        // Empty state
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(60.0);
+                            ui.label(RichText::new("—").size(32.0).color(p.text_disabled));
+                            ui.add_space(12.0);
+                            ui.label(
+                                RichText::new("Nothing selected")
+                                    .size(14.0)
+                                    .strong()
+                                    .color(p.text_primary),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(
+                                    "Click a node on the topology canvas or a packet row to inspect.",
+                                )
+                                .size(12.0)
+                                .color(p.text_secondary),
+                            );
+                        });
+                    }
                 });
-            }
         });
     }
 

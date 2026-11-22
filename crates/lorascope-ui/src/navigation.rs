@@ -73,69 +73,84 @@ impl NavigationSidebar {
             });
             ui.add_space(16.0);
             ui.separator();
-            ui.add_space(12.0);
-
-            // Group 1
-            Self::group_label(ui, "SIMULATE & ANALYZE");
-            for section in &[
-                NavigationSection::Dashboard,
-                NavigationSection::Topology,
-                NavigationSection::Simulator,
-                NavigationSection::PacketAnalyzer,
-            ] {
-                Self::nav_item(ui, section, current);
-            }
-
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(12.0);
-
-            // Group 2
-            Self::group_label(ui, "LAB & PERSISTENCE");
-            for section in &[
-                NavigationSection::Hardware,
-                NavigationSection::Experiments,
-                NavigationSection::PowerAnalysis,
-                NavigationSection::Reports,
-                NavigationSection::Settings,
-            ] {
-                Self::nav_item(ui, section, current);
-            }
-
-            // Push footer to bottom
-            ui.add_space(20.0);
-            ui.separator();
             ui.add_space(8.0);
 
-            // Workspace footer — compact pinned card
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("PROJECT WORKSPACE")
-                            .size(10.0)
-                            .strong()
-                            .color(p.text_disabled),
-                    );
-                    ui.label(
-                        RichText::new("LoRa Lab Alpha")
-                            .size(12.0)
-                            .strong()
-                            .color(p.text_primary),
-                    );
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    // Group 1
+                    Self::group_label(ui, "SIMULATE & ANALYZE");
+                    for section in &[
+                        NavigationSection::Dashboard,
+                        NavigationSection::Topology,
+                        NavigationSection::Simulator,
+                        NavigationSection::PacketAnalyzer,
+                    ] {
+                        Self::nav_item(ui, section, current);
+                    }
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(12.0);
+
+                    // Group 2
+                    Self::group_label(ui, "LAB & PERSISTENCE");
+                    for section in &[
+                        NavigationSection::Hardware,
+                        NavigationSection::Experiments,
+                        NavigationSection::PowerAnalysis,
+                        NavigationSection::Reports,
+                        NavigationSection::Settings,
+                    ] {
+                        Self::nav_item(ui, section, current);
+                    }
+
+                    // Push footer to bottom
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+
+                    // Workspace footer — compact pinned card
                     ui.horizontal(|ui| {
-                        // Status dot
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 3.5, p.ok);
-                        ui.label(
-                            RichText::new("SQLite: lorascope.db")
-                                .size(11.0)
-                                .color(p.text_secondary),
-                        );
+                        ui.add_space(12.0);
+                        Frame::new()
+                            .fill(p.bg_raised)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(6)
+                            .inner_margin(Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width() - 16.0);
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new("PROJECT WORKSPACE")
+                                            .size(10.0)
+                                            .strong()
+                                            .color(p.text_disabled),
+                                    );
+                                    ui.label(
+                                        RichText::new("LoRa Lab Alpha")
+                                            .size(12.0)
+                                            .strong()
+                                            .color(p.text_primary),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        // Status dot
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            egui::Vec2::splat(8.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(rect.center(), 3.5, p.ok);
+                                        ui.label(
+                                            RichText::new("SQLite: lorascope.db")
+                                                .size(11.0)
+                                                .color(p.text_secondary),
+                                        );
+                                    });
+                                });
+                            });
                     });
+                    ui.add_space(16.0);
                 });
-            });
         });
     }
 

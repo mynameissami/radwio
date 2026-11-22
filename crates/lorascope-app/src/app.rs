@@ -180,7 +180,7 @@ impl eframe::App for LoraScopeApp {
 
         // 1. TOP PANEL: Global Toolbar
         egui::Panel::top("top_toolbar")
-            .exact_size(42.0)
+            .exact_size(48.0)
             .show(ui, |ui| {
                 TopToolbar::show(
                     ui,
@@ -195,7 +195,29 @@ impl eframe::App for LoraScopeApp {
                 );
             });
 
-        // 2. BOTTOM PANEL: Live Packet & Event Stream
+        // 2. LEFT PANEL: Navigation Sidebar (Runs full vertical height below top toolbar)
+        egui::Panel::left("left_nav_panel")
+            .exact_size(208.0)
+            .resizable(false)
+            .show(ui, |ui| {
+                NavigationSidebar::show(ui, &mut self.navigation);
+            });
+
+        // 3. RIGHT PANEL: Properties & Inspector (Runs full vertical height below top toolbar)
+        egui::Panel::right("right_inspector_panel")
+            .exact_size(300.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                let sel_node = self
+                    .selected_node_id
+                    .and_then(|id| self.topology.get_node_mut(id));
+                let sel_packet = self
+                    .selected_packet_id
+                    .and_then(|id| self.packets.iter().find(|p| p.id == id));
+                RightInspector::show(ui, sel_node, sel_packet);
+            });
+
+        // 4. BOTTOM PANEL: Live Packet & Event Stream (Contained strictly between Left Sidebar and Right Inspector)
         egui::Panel::bottom("bottom_stream_panel")
             .resizable(true)
             .default_size(200.0)
@@ -208,28 +230,6 @@ impl eframe::App for LoraScopeApp {
                     &self.events,
                     &mut self.selected_packet_id,
                 );
-            });
-
-        // 3. LEFT PANEL: Navigation Sidebar
-        egui::Panel::left("left_nav_panel")
-            .exact_size(200.0)
-            .resizable(false)
-            .show(ui, |ui| {
-                NavigationSidebar::show(ui, &mut self.navigation);
-            });
-
-        // 4. RIGHT PANEL: Properties & Inspector
-        egui::Panel::right("right_inspector_panel")
-            .exact_size(280.0)
-            .resizable(true)
-            .show(ui, |ui| {
-                let sel_node = self
-                    .selected_node_id
-                    .and_then(|id| self.topology.get_node_mut(id));
-                let sel_packet = self
-                    .selected_packet_id
-                    .and_then(|id| self.packets.iter().find(|p| p.id == id));
-                RightInspector::show(ui, sel_node, sel_packet);
             });
 
         // 5. CENTRAL PANEL: Active Workspace
