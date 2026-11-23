@@ -1,3 +1,4 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
 use egui::{Frame, Margin, RichText, Stroke, Ui};
 
@@ -30,7 +31,8 @@ impl RecentActivityWidget {
 
                 for &(title, time, dot_col) in &activities {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").size(9.0).color(dot_col));
+                        Icons::status_dot(ui, dot_col);
+                        ui.add_space(2.0);
                         ui.label(RichText::new(title).size(11.5).color(p.text_primary));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(

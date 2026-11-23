@@ -1,3 +1,4 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
 use egui::{Color32, FontId, Frame, Margin, Pos2, Rect, RichText, Stroke, Ui, Vec2};
 
@@ -59,15 +60,15 @@ impl PerformanceMetricsChart {
 
                 // Legend row
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").size(10.0).color(p.accent));
+                    Icons::status_dot(ui, p.accent);
                     ui.label(RichText::new("PDR").size(11.0).color(p.text_secondary));
 
                     ui.add_space(8.0);
-                    ui.label(RichText::new("●").size(10.0).color(p.accent_purple));
+                    Icons::status_dot(ui, p.accent_purple);
                     ui.label(RichText::new("Latency").size(11.0).color(p.text_secondary));
 
                     ui.add_space(8.0);
-                    ui.label(RichText::new("●").size(10.0).color(p.accent_green));
+                    Icons::status_dot(ui, p.accent_green);
                     ui.label(
                         RichText::new("Throughput")
                             .size(11.0)

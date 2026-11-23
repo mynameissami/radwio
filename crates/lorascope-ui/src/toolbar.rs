@@ -1,6 +1,7 @@
 // TopToolbar — App bar matching reference design:
 // [ 📡 LoRaScope v1.0.0 ⌄ | [ ⛯ Simulation ] [ 🔌 Hardware ] ] ... [ ● Ready | 🕒 14:37:28 | — □ ✕ ]
 
+use crate::icons::Icons;
 use crate::theme::Theme;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
 
@@ -33,7 +34,7 @@ impl TopToolbar {
             ui.add_space(8.0);
 
             // 1. App Logo & Version
-            ui.label(RichText::new("📡").size(18.0).color(p.accent));
+            Icons::show_icon_box(ui, "antenna", 22.0, p.accent, Color32::TRANSPARENT, 0);
             ui.add_space(2.0);
             ui.label(
                 RichText::new("LoRaScope v1.0.0")
@@ -41,7 +42,7 @@ impl TopToolbar {
                     .strong()
                     .color(p.text_primary),
             );
-            ui.label(RichText::new("⌄").size(12.0).color(p.text_secondary));
+            ui.label(RichText::new("v").size(10.5).color(p.text_secondary));
 
             ui.add_space(16.0);
 
@@ -69,8 +70,8 @@ impl TopToolbar {
                 .inner_margin(Margin::symmetric(10, 5))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("⛯").size(12.0).color(sim_fg));
-                        ui.add_space(2.0);
+                        Icons::show_icon_box(ui, "chip", 13.0, sim_fg, Color32::TRANSPARENT, 0);
+                        ui.add_space(3.0);
                         ui.label(
                             RichText::new("Simulation")
                                 .size(11.5)
@@ -115,8 +116,8 @@ impl TopToolbar {
                 .inner_margin(Margin::symmetric(10, 5))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("🔌").size(12.0).color(hw_fg));
-                        ui.add_space(2.0);
+                        Icons::show_icon_box(ui, "chip", 13.0, hw_fg, Color32::TRANSPARENT, 0);
+                        ui.add_space(3.0);
                         ui.label(RichText::new("Hardware").size(11.5).color(hw_fg));
                     });
                 });
@@ -135,17 +136,24 @@ impl TopToolbar {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(10.0);
 
-                // Window control buttons: — □ ✕
-                ui.label(RichText::new("✕").size(12.0).color(p.text_disabled));
+                // Window control buttons: x [ ] _
+                ui.label(RichText::new("x").size(11.5).color(p.text_disabled));
                 ui.add_space(8.0);
-                ui.label(RichText::new("□").size(12.0).color(p.text_disabled));
+                ui.label(RichText::new("[ ]").size(10.5).color(p.text_disabled));
                 ui.add_space(8.0);
-                ui.label(RichText::new("—").size(12.0).color(p.text_disabled));
+                ui.label(RichText::new("_").size(12.0).color(p.text_disabled));
                 ui.add_space(16.0);
 
                 // Digital Clock
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("🕒").size(12.0).color(p.text_secondary));
+                    Icons::show_icon_box(
+                        ui,
+                        "clock",
+                        13.0,
+                        p.text_secondary,
+                        Color32::TRANSPARENT,
+                        0,
+                    );
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(virtual_time_str)
@@ -160,10 +168,12 @@ impl TopToolbar {
                 // Status dot: ● Ready
                 ui.horizontal(|ui| {
                     let (status_text, status_col) = if *playback == PlaybackState::Running {
-                        ("● Running", p.accent_blue)
+                        ("Running", p.accent_blue)
                     } else {
-                        ("● Ready", p.accent_green)
+                        ("Ready", p.accent_green)
                     };
+                    Icons::status_dot(ui, status_col);
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new(status_text)
                             .size(11.5)

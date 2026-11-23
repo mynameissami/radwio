@@ -40,7 +40,8 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "LoRaScope",
         native_options,
-        Box::new(|_cc| {
+        Box::new(|cc| {
+            lorascope_ui::theme::Theme::setup_fonts(&cc.egui_ctx);
             Ok(Box::new(LoraScopeApp::new(
                 tx_worker,
                 rx_worker_resp,

@@ -1,3 +1,4 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
 use crate::widgets::sparkline::draw_sparkline;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
@@ -28,15 +29,8 @@ impl HeroStatTile {
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        // Icon square box
-                        Frame::new()
-                            .fill(icon_bg)
-                            .stroke(Stroke::new(1.0, icon_color))
-                            .corner_radius(6)
-                            .inner_margin(Margin::same(6))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(icon).size(14.0).color(icon_color));
-                            });
+                        // Vector icon box
+                        Icons::show_icon_box(ui, icon, 34.0, icon_color, icon_bg, 8);
 
                         ui.add_space(4.0);
 
@@ -49,12 +43,13 @@ impl HeroStatTile {
                                         .strong()
                                         .color(p.text_primary),
                                 );
-                                ui.add_space(2.0);
+                                ui.add_space(3.0);
                                 let delta_col = if is_positive {
                                     p.accent_green
                                 } else {
                                     p.accent_purple
                                 };
+                                Icons::draw_delta_arrow(ui, is_positive, delta_col);
                                 ui.label(
                                     RichText::new(delta_text)
                                         .size(10.5)

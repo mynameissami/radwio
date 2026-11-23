@@ -175,7 +175,49 @@ impl Theme {
     pub const BORDER_COLOR: Color32 = Color32::from_rgb(28, 38, 64);
     pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(20, 28, 48);
 
+    pub fn setup_fonts(ctx: &egui::Context) {
+        let mut fonts = egui::FontDefinitions::default();
+        let font_candidates = [
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+            "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf",
+            "/usr/share/fonts/TTF/CaskaydiaCoveNerdFontMono-Regular.ttf",
+        ];
+
+        for path in &font_candidates {
+            if let Ok(data) = std::fs::read(path) {
+                let name = std::path::Path::new(path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("custom");
+                fonts.font_data.insert(
+                    name.to_owned(),
+                    std::sync::Arc::new(egui::FontData::from_owned(data)),
+                );
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default()
+                    .push(name.to_owned());
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Monospace)
+                    .or_default()
+                    .push(name.to_owned());
+            }
+        }
+        ctx.set_fonts(fonts);
+    }
+
     pub fn apply_to_ctx(ctx: &egui::Context) {
+        static FONTS_INITIALIZED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !FONTS_INITIALIZED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            Self::setup_fonts(ctx);
+        }
+
         let p = palette();
 
         let mut style = Style {

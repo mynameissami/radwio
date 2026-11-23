@@ -1,3 +1,4 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
 use crate::widgets::sparkline::draw_sparkline;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
@@ -33,15 +34,15 @@ impl NavigationSection {
 
     pub fn icon(&self) -> &'static str {
         match self {
-            Self::Dashboard => "🏠",
-            Self::Topology => "🕸",
-            Self::Simulator => "▶",
-            Self::PacketAnalyzer => "📶",
-            Self::Hardware => "🔌",
-            Self::Experiments => "🧪",
-            Self::PowerAnalysis => "⚡",
-            Self::Reports => "📄",
-            Self::Settings => "⚙",
+            Self::Dashboard => "home",
+            Self::Topology => "mesh",
+            Self::Simulator => "play",
+            Self::PacketAnalyzer => "signal",
+            Self::Hardware => "chip",
+            Self::Experiments => "flask",
+            Self::PowerAnalysis => "bolt",
+            Self::Reports => "doc",
+            Self::Settings => "gear",
         }
     }
 }
@@ -106,7 +107,7 @@ impl NavigationSidebar {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         ui.label(
-                                            RichText::new("⌄").size(12.0).color(p.text_secondary),
+                                            RichText::new("v").size(11.0).color(p.text_secondary),
                                         );
                                     },
                                 );
@@ -124,7 +125,8 @@ impl NavigationSidebar {
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new("●").size(10.0).color(p.accent_green));
+                                    Icons::status_dot(ui, p.accent_green);
+                                    ui.add_space(2.0);
                                     ui.label(
                                         RichText::new("System Online")
                                             .size(11.5)
@@ -190,7 +192,14 @@ impl NavigationSidebar {
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(section.icon()).size(13.0).color(icon_color));
+                    Icons::show_icon_box(
+                        ui,
+                        section.icon(),
+                        16.0,
+                        icon_color,
+                        Color32::TRANSPARENT,
+                        0,
+                    );
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(section.title())

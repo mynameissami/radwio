@@ -1,3 +1,4 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
 use egui::{Color32, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use lorascope_domain::prelude::*;
@@ -30,7 +31,7 @@ impl TopologyCanvasWidget {
                             .color(p.text_primary),
                     );
                     ui.add_space(4.0);
-                    ui.label(RichText::new("●").size(10.0).color(p.accent_green));
+                    Icons::status_dot(ui, p.accent_green);
                     ui.label(
                         RichText::new("Live")
                             .size(11.0)
@@ -86,7 +87,7 @@ impl TopologyCanvasWidget {
                     egui::StrokeKind::Outside,
                 );
 
-                let tb_icons = ["+", "—", "🎯", "⚙"];
+                let tb_icons = ["+", "-", "o", "x"];
                 for (i, &ic) in tb_icons.iter().enumerate() {
                     let y = tb_rect.top() + 11.0 + i as f32 * 22.0;
                     painter.text(
@@ -121,28 +122,28 @@ impl TopologyCanvasWidget {
                         "(End Device)",
                         Pos2::new(center.x - 95.0, center.y - 48.0),
                         p.accent_green,
-                        "💻",
+                        "laptop",
                     ),
                     (
                         "Node 03",
                         "(End Device)",
                         Pos2::new(center.x - 95.0, center.y + 48.0),
                         p.accent_purple,
-                        "🌡",
+                        "thermometer",
                     ),
                     (
                         "Node 04",
                         "(End Device)",
                         Pos2::new(center.x + 95.0, center.y - 48.0),
                         p.accent_orange,
-                        "🌱",
+                        "plant",
                     ),
                     (
                         "Node 05",
                         "(End Device)",
                         Pos2::new(center.x + 95.0, center.y + 48.0),
                         p.accent,
-                        "💧",
+                        "droplet",
                     ),
                 ];
 
@@ -187,13 +188,7 @@ impl TopologyCanvasWidget {
                     Stroke::new(1.0, Color32::from_rgb(0, 140, 255)),
                 );
                 painter.circle_filled(center, 22.0, Color32::from_rgb(12, 36, 70));
-                painter.text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    "📡",
-                    FontId::proportional(14.0),
-                    p.accent,
-                );
+                Icons::draw_antenna(&painter, center, 18.0, p.accent);
 
                 // Gateway label below
                 painter.text(
@@ -225,14 +220,14 @@ impl TopologyCanvasWidget {
                     );
                     painter.circle_filled(pos, 15.0, Color32::from_rgb(14, 20, 36));
 
-                    // Icon inside node
-                    painter.text(
-                        pos,
-                        egui::Align2::CENTER_CENTER,
-                        icon,
-                        FontId::proportional(12.0),
-                        col,
-                    );
+                    // Vector Icon inside node
+                    match icon {
+                        "laptop" => Icons::draw_laptop(&painter, pos, 15.0, col),
+                        "thermometer" => Icons::draw_thermometer(&painter, pos, 15.0, col),
+                        "plant" => Icons::draw_plant(&painter, pos, 15.0, col),
+                        "droplet" => Icons::draw_droplet(&painter, pos, 15.0, col),
+                        _ => {}
+                    }
 
                     // Name and subtitle text
                     let is_left = pos.x < center.x;

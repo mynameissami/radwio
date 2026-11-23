@@ -1,3 +1,4 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
 use egui::{Frame, Margin, RichText, Stroke, Ui};
 use lorascope_domain::prelude::*;
@@ -16,7 +17,8 @@ impl LivePacketStreamWidget {
             .show(ui, |ui| {
                 // Header with green dot and "View All ->" link
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").size(10.0).color(p.accent_green));
+                    Icons::status_dot(ui, p.accent_green);
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new("Live Packet Stream")
                             .size(14.0)
@@ -28,7 +30,7 @@ impl LivePacketStreamWidget {
                         if ui
                             .add(
                                 egui::Label::new(
-                                    RichText::new("View All →").size(12.0).color(p.accent_blue),
+                                    RichText::new("View All ->").size(12.0).color(p.accent_blue),
                                 )
                                 .sense(egui::Sense::click()),
                             )
@@ -48,7 +50,7 @@ impl LivePacketStreamWidget {
                     .show(ui, |ui| {
                         ui.label(RichText::new("Time").size(11.0).color(p.text_disabled));
                         ui.label(
-                            RichText::new("Source → Destination")
+                            RichText::new("Source -> Destination")
                                 .size(11.0)
                                 .color(p.text_disabled),
                         );
@@ -65,11 +67,11 @@ impl LivePacketStreamWidget {
                 if packets.is_empty() {
                     // Display mock/active stream sample matching the reference screenshot exactly
                     let samples = [
-                        ("14:37:27.842", "Node 03 → Node 01", "DATA", "-98 dBm"),
-                        ("14:37:27.731", "Node 02 → Node 01", "DATA", "-95 dBm"),
-                        ("14:37:27.620", "Node 04 → Node 01", "ACK", "-97 dBm"),
-                        ("14:37:27.513", "Node 05 → Node 01", "DATA", "-93 dBm"),
-                        ("14:37:27.402", "Node 02 → Node 03", "DATA", "-96 dBm"),
+                        ("14:37:27.842", "Node 03 -> Node 01", "DATA", "-98 dBm"),
+                        ("14:37:27.731", "Node 02 -> Node 01", "DATA", "-95 dBm"),
+                        ("14:37:27.620", "Node 04 -> Node 01", "ACK", "-97 dBm"),
+                        ("14:37:27.513", "Node 05 -> Node 01", "DATA", "-93 dBm"),
+                        ("14:37:27.402", "Node 02 -> Node 03", "DATA", "-96 dBm"),
                     ];
 
                     egui::Grid::new("live_stream_demo_grid")
@@ -91,10 +93,10 @@ impl LivePacketStreamWidget {
                                         .color(p.text_secondary),
                                 );
 
-                                // Status badge ✔ RX in green
+                                // Status badge ✓ RX in green
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new("✔ RX")
+                                        RichText::new("✓ RX")
                                             .size(10.5)
                                             .strong()
                                             .color(p.accent_green),

@@ -214,13 +214,15 @@ impl eframe::App for LoraScopeApp {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     let (status_dot_col, status_text) = if self.playback == PlaybackState::Running {
-                        (p.accent_blue, "● Simulation running...")
+                        (p.accent_blue, "Simulation running...")
                     } else {
-                        (p.accent_green, "● Ready for operations")
+                        (p.accent_green, "Ready for operations")
                     };
+                    Icons::status_dot(ui, status_dot_col);
+                    ui.add_space(2.0);
                     ui.label(RichText::new(status_text).size(11.0).color(status_dot_col));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("│").size(11.0).color(p.border));
+                    ui.label(RichText::new("|").size(11.0).color(p.border));
                     ui.add_space(8.0);
 
                     let tx_str = if self.stats.total_transmitted > 0 {
@@ -234,7 +236,7 @@ impl eframe::App for LoraScopeApp {
                             .color(p.text_secondary),
                     );
                     ui.add_space(8.0);
-                    ui.label(RichText::new("│").size(11.0).color(p.border));
+                    ui.label(RichText::new("|").size(11.0).color(p.border));
                     ui.add_space(8.0);
 
                     let pdr_str = if self.stats.total_transmitted > 0 {
@@ -248,7 +250,7 @@ impl eframe::App for LoraScopeApp {
                             .color(p.text_secondary),
                     );
                     ui.add_space(8.0);
-                    ui.label(RichText::new("│").size(11.0).color(p.border));
+                    ui.label(RichText::new("|").size(11.0).color(p.border));
                     ui.add_space(8.0);
 
                     let lat_str = if self.stats.total_transmitted > 0 {
@@ -265,7 +267,7 @@ impl eframe::App for LoraScopeApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("Rust 1.78.0  │  LoRaScope")
+                            RichText::new("Rust 1.78.0  |  LoRaScope")
                                 .size(10.5)
                                 .color(p.text_disabled),
                         );

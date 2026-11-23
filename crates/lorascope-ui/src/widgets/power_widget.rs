@@ -1,3 +1,4 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
 use crate::widgets::sparkline::draw_sparkline;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
@@ -15,7 +16,8 @@ impl PowerWidget {
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("⚡").size(13.0).color(p.accent_blue));
+                    Icons::show_icon_box(ui, "bolt", 16.0, p.accent_blue, Color32::TRANSPARENT, 0);
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new("Power Analysis")
                             .size(13.5)
@@ -73,7 +75,7 @@ impl PowerWidget {
                     if ui
                         .add(
                             egui::Label::new(
-                                RichText::new("View Details →")
+                                RichText::new("View Details ->")
                                     .size(11.0)
                                     .color(p.accent_blue),
                             )
