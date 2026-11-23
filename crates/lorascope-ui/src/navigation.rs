@@ -1,6 +1,5 @@
-// NavigationSidebar — 208px wide, group labels, 36px items, accent left bar on selected.
-
 use crate::theme::Theme;
+use crate::widgets::sparkline::draw_sparkline;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,28 +20,28 @@ impl NavigationSection {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Dashboard => "Dashboard",
-            Self::Topology => "Network Topology",
+            Self::Topology => "Topology",
             Self::Simulator => "Simulator",
             Self::PacketAnalyzer => "Packet Analyzer",
             Self::Hardware => "Hardware",
             Self::Experiments => "Experiments",
             Self::PowerAnalysis => "Power Analysis",
-            Self::Reports => "Reports & Export",
+            Self::Reports => "Reports",
             Self::Settings => "Settings",
         }
     }
 
     pub fn icon(&self) -> &'static str {
         match self {
-            Self::Dashboard => "chart",
-            Self::Topology => "topology",
-            Self::Simulator => "sim",
-            Self::PacketAnalyzer => "pkt",
-            Self::Hardware => "hw",
-            Self::Experiments => "exp",
-            Self::PowerAnalysis => "pwr",
-            Self::Reports => "rpt",
-            Self::Settings => "cfg",
+            Self::Dashboard => "🏠",
+            Self::Topology => "🕸",
+            Self::Simulator => "▶",
+            Self::PacketAnalyzer => "📶",
+            Self::Hardware => "🔌",
+            Self::Experiments => "🧪",
+            Self::PowerAnalysis => "⚡",
+            Self::Reports => "📄",
+            Self::Settings => "⚙",
         }
     }
 }
@@ -52,176 +51,160 @@ pub struct NavigationSidebar;
 impl NavigationSidebar {
     pub fn show(ui: &mut Ui, current: &mut NavigationSection) {
         let p = Theme::p();
+
         ui.vertical(|ui| {
-            // Brand header
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("LoRaScope")
-                            .strong()
-                            .size(17.0)
-                            .color(p.text_primary),
-                    );
-                    ui.label(
-                        RichText::new("v0.1.0 · Lab Edition")
-                            .size(11.0)
-                            .color(p.text_disabled),
-                    );
-                });
-            });
-            ui.add_space(16.0);
-            ui.separator();
             ui.add_space(8.0);
 
+            // Nav Items Scroll Area
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    // Group 1
-                    Self::group_label(ui, "SIMULATE & ANALYZE");
-                    for section in &[
+                    let items = [
                         NavigationSection::Dashboard,
                         NavigationSection::Topology,
                         NavigationSection::Simulator,
                         NavigationSection::PacketAnalyzer,
-                    ] {
-                        Self::nav_item(ui, section, current);
-                    }
-
-                    ui.add_space(12.0);
-                    ui.separator();
-                    ui.add_space(12.0);
-
-                    // Group 2
-                    Self::group_label(ui, "LAB & PERSISTENCE");
-                    for section in &[
                         NavigationSection::Hardware,
                         NavigationSection::Experiments,
                         NavigationSection::PowerAnalysis,
                         NavigationSection::Reports,
                         NavigationSection::Settings,
-                    ] {
-                        Self::nav_item(ui, section, current);
+                    ];
+
+                    for section in &items {
+                        Self::render_pill_nav_item(ui, section, current);
+                        ui.add_space(3.0);
                     }
 
-                    // Push footer to bottom
-                    ui.add_space(16.0);
-                    ui.separator();
-                    ui.add_space(8.0);
+                    ui.add_space(24.0);
 
-                    // Workspace footer — compact pinned card
+                    // Project selector section
                     ui.horizontal(|ui| {
-                        ui.add_space(12.0);
-                        Frame::new()
-                            .fill(p.bg_raised)
-                            .stroke(Stroke::new(1.0, p.border))
-                            .corner_radius(6)
-                            .inner_margin(Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width() - 16.0);
-                                ui.vertical(|ui| {
+                        ui.label(RichText::new("Project").size(10.5).color(p.text_disabled));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new("✕").size(10.0).color(p.text_disabled));
+                        });
+                    });
+
+                    ui.add_space(3.0);
+
+                    // Project dropdown card
+                    Frame::new()
+                        .fill(p.bg_card)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(6)
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("LoRa Research Project")
+                                        .size(11.0)
+                                        .strong()
+                                        .color(p.text_primary),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new("⌄").size(12.0).color(p.text_secondary),
+                                        );
+                                    },
+                                );
+                            });
+                        });
+
+                    ui.add_space(10.0);
+
+                    // System Online card with sparkline
+                    Frame::new()
+                        .fill(p.bg_card)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(8)
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("●").size(10.0).color(p.accent_green));
                                     ui.label(
-                                        RichText::new("PROJECT WORKSPACE")
-                                            .size(10.0)
-                                            .strong()
-                                            .color(p.text_disabled),
-                                    );
-                                    ui.label(
-                                        RichText::new("LoRa Lab Alpha")
-                                            .size(12.0)
+                                        RichText::new("System Online")
+                                            .size(11.5)
                                             .strong()
                                             .color(p.text_primary),
                                     );
-                                    ui.horizontal(|ui| {
-                                        // Status dot
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            egui::Vec2::splat(8.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().circle_filled(rect.center(), 3.5, p.ok);
-                                        ui.label(
-                                            RichText::new("SQLite: lorascope.db")
-                                                .size(11.0)
-                                                .color(p.text_secondary),
-                                        );
-                                    });
                                 });
+                                ui.add_space(1.0);
+                                ui.label(
+                                    RichText::new("Ready for operations")
+                                        .size(9.5)
+                                        .color(p.text_disabled),
+                                );
+                                ui.add_space(4.0);
+
+                                // Mini cyan wave sparkline
+                                let spark_data =
+                                    [0.2, 0.4, 0.3, 0.6, 0.5, 0.8, 0.65, 0.7, 0.4, 0.6];
+                                draw_sparkline(
+                                    ui,
+                                    ui.available_width().max(60.0),
+                                    16.0,
+                                    p.accent,
+                                    30,
+                                    &spark_data,
+                                );
                             });
-                    });
-                    ui.add_space(16.0);
+                        });
+
+                    ui.add_space(12.0);
                 });
         });
     }
 
-    fn group_label(ui: &mut Ui, label: &str) {
-        let p = Theme::p();
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(
-                RichText::new(label)
-                    .size(11.0)
-                    .strong()
-                    .color(p.text_disabled),
-            );
-        });
-        ui.add_space(4.0);
-    }
-
-    fn nav_item(ui: &mut Ui, section: &NavigationSection, current: &mut NavigationSection) {
+    fn render_pill_nav_item(
+        ui: &mut Ui,
+        section: &NavigationSection,
+        current: &mut NavigationSection,
+    ) {
         let p = Theme::p();
         let is_selected = *current == *section;
-        let bg = if is_selected {
-            p.bg_selected
+
+        let (bg, border, text_color, icon_color) = if is_selected {
+            (
+                p.accent_blue,
+                Stroke::new(1.0, Color32::from_rgb(80, 160, 255)),
+                Color32::WHITE,
+                Color32::WHITE,
+            )
         } else {
-            Color32::TRANSPARENT
-        };
-        let text_color = if is_selected {
-            p.accent
-        } else {
-            p.text_primary
+            (
+                Color32::TRANSPARENT,
+                Stroke::NONE,
+                p.text_secondary,
+                p.text_disabled,
+            )
         };
 
         let resp = Frame::new()
             .fill(bg)
-            .stroke(Stroke::NONE)
-            .corner_radius(0)
-            .inner_margin(Margin {
-                left: 16,
-                right: 8,
-                top: 0,
-                bottom: 0,
-            })
+            .stroke(border)
+            .corner_radius(8)
+            .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
-                ui.set_min_height(36.0);
                 ui.horizontal(|ui| {
-                    // 2px accent bar on left edge
-                    if is_selected {
-                        let r = ui.available_rect_before_wrap();
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(
-                                egui::Pos2::new(r.left() - 16.0, r.top()),
-                                egui::Vec2::new(2.0, 36.0),
-                            ),
-                            0.0,
-                            p.accent,
-                        );
-                    }
-                    ui.add_space(4.0);
+                    ui.label(RichText::new(section.icon()).size(13.0).color(icon_color));
+                    ui.add_space(6.0);
                     ui.label(
                         RichText::new(section.title())
-                            .size(13.0)
-                            .color(text_color)
-                            .strong(),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                })
-                .inner
-            })
-            .inner;
+                            .size(12.5)
+                            .strong()
+                            .color(text_color),
+                    );
+                });
+            });
 
-        if resp.clicked() {
+        if ui
+            .interact(resp.response.rect, resp.response.id, egui::Sense::click())
+            .clicked()
+        {
             *current = *section;
         }
     }

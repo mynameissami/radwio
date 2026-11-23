@@ -1,9 +1,8 @@
-// TopToolbar — height ~48, thin bottom border only.
-// Layout: [mode pill | hw pill] | [Run | Step | Reset] | [speed segment] | [Batch] || [clock chip] | [Save]
+// TopToolbar — App bar matching reference design:
+// [ 📡 LoRaScope v1.0.0 ⌄ | [ ⛯ Simulation ] [ 🔌 Hardware ] ] ... [ ● Ready | 🕒 14:37:28 | — □ ✕ ]
 
 use crate::theme::Theme;
-use crate::widgets::{primary_button, provenance_badge, secondary_button, Provenance};
-use egui::{Frame, Margin, RichText, Stroke, Ui};
+use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -18,115 +17,160 @@ impl TopToolbar {
     pub fn show(
         ui: &mut Ui,
         playback: &mut PlaybackState,
-        speed_factor: &mut f64,
+        _speed_factor: &mut f64,
         virtual_time_str: &str,
-        on_step: &mut bool,
-        on_reset: &mut bool,
-        on_batch_run: &mut bool,
-        on_save_experiment: &mut bool,
-        hardware_connected: bool,
+        _on_step: &mut bool,
+        _on_reset: &mut bool,
+        _on_batch_run: &mut bool,
+        _on_save_experiment: &mut bool,
+        _hardware_connected: bool,
+        is_simulation_mode: &mut bool,
     ) {
         let p = Theme::p();
-        ui.set_min_height(48.0);
+        ui.set_min_height(42.0);
+
         ui.horizontal(|ui| {
-            // Mode pill + hardware pill
-            provenance_badge(ui, Provenance::Simulation);
-            ui.add_space(4.0);
-            if hardware_connected {
-                crate::widgets::status_pill(ui, "Wio-E5 Connected", crate::widgets::Status::Ok);
-            } else {
-                crate::widgets::status_pill(
-                    ui,
-                    "Hardware: Offline",
-                    crate::widgets::Status::Neutral,
-                );
-            }
+            ui.add_space(8.0);
 
-            ui.separator();
+            // 1. App Logo & Version
+            ui.label(RichText::new("📡").size(18.0).color(p.accent));
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("LoRaScope v1.0.0")
+                    .size(13.5)
+                    .strong()
+                    .color(p.text_primary),
+            );
+            ui.label(RichText::new("⌄").size(12.0).color(p.text_secondary));
 
-            // Playback controls — primary/secondary buttons
-            let run_label = if *playback == PlaybackState::Running {
-                "Pause"
+            ui.add_space(16.0);
+
+            // 2. Mode Switcher: [ ⛯ Simulation ] [ 🔌 Hardware ]
+            let sim_bg = if *is_simulation_mode {
+                p.accent_blue
             } else {
-                "Run"
+                Color32::from_rgb(16, 22, 38)
             };
-            if primary_button(ui, run_label).clicked() {
-                *playback = match *playback {
-                    PlaybackState::Paused => PlaybackState::Running,
-                    PlaybackState::Running => PlaybackState::Paused,
-                };
-            }
+            let sim_fg = if *is_simulation_mode {
+                Color32::WHITE
+            } else {
+                p.text_secondary
+            };
+            let sim_border = if *is_simulation_mode {
+                Stroke::new(1.0, Color32::from_rgb(80, 160, 255))
+            } else {
+                Stroke::new(1.0, p.border)
+            };
+
+            let sim_frame = Frame::new()
+                .fill(sim_bg)
+                .stroke(sim_border)
+                .corner_radius(6)
+                .inner_margin(Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("⛯").size(12.0).color(sim_fg));
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new("Simulation")
+                                .size(11.5)
+                                .strong()
+                                .color(sim_fg),
+                        );
+                    });
+                });
             if ui
-                .add_enabled(
-                    *playback == PlaybackState::Paused,
-                    egui::Button::new("Step"),
+                .interact(
+                    sim_frame.response.rect,
+                    sim_frame.response.id,
+                    egui::Sense::click(),
                 )
                 .clicked()
             {
-                *on_step = true;
-            }
-            if secondary_button(ui, "Reset").clicked() {
-                *on_reset = true;
-                *playback = PlaybackState::Paused;
-            }
-
-            ui.separator();
-
-            // Speed segmented control
-            ui.label(RichText::new("Speed").size(12.0).color(p.text_secondary));
-            for &s in &[1.0_f64, 2.0, 5.0, 10.0] {
-                let selected = (*speed_factor - s).abs() < 0.1;
-                let bg = if selected { p.bg_selected } else { p.bg_raised };
-                let fg = if selected { p.accent } else { p.text_secondary };
-                let resp = Frame::new()
-                    .fill(bg)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(4)
-                    .inner_margin(Margin::symmetric(10, 4))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("{:.0}x", s))
-                                .size(13.0)
-                                .color(fg)
-                                .strong(),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    })
-                    .inner;
-                if resp.clicked() {
-                    *speed_factor = s;
-                }
+                *is_simulation_mode = true;
             }
 
             ui.add_space(4.0);
-            if secondary_button(ui, "Batch (100 ev)").clicked() {
-                *on_batch_run = true;
+
+            let hw_bg = if !*is_simulation_mode {
+                p.accent_blue
+            } else {
+                Color32::from_rgb(16, 22, 38)
+            };
+            let hw_fg = if !*is_simulation_mode {
+                Color32::WHITE
+            } else {
+                p.text_secondary
+            };
+            let hw_border = if !*is_simulation_mode {
+                Stroke::new(1.0, Color32::from_rgb(80, 160, 255))
+            } else {
+                Stroke::new(1.0, p.border)
+            };
+
+            let hw_frame = Frame::new()
+                .fill(hw_bg)
+                .stroke(hw_border)
+                .corner_radius(6)
+                .inner_margin(Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("🔌").size(12.0).color(hw_fg));
+                        ui.add_space(2.0);
+                        ui.label(RichText::new("Hardware").size(11.5).color(hw_fg));
+                    });
+                });
+            if ui
+                .interact(
+                    hw_frame.response.rect,
+                    hw_frame.response.id,
+                    egui::Sense::click(),
+                )
+                .clicked()
+            {
+                *is_simulation_mode = false;
             }
 
-            ui.separator();
+            // Right side of top bar: [ ● Ready | 🕒 14:37:28 | — □ ✕ ]
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(10.0);
 
-            // Virtual clock chip — monospace, right-aligned group
-            Frame::new()
-                .fill(p.bg_base)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(4)
-                .inner_margin(Margin::symmetric(10, 4))
-                .show(ui, |ui| {
-                    ui.label(RichText::new("CLOCK").size(10.0).color(p.text_disabled));
-                    ui.add_space(4.0);
+                // Window control buttons: — □ ✕
+                ui.label(RichText::new("✕").size(12.0).color(p.text_disabled));
+                ui.add_space(8.0);
+                ui.label(RichText::new("□").size(12.0).color(p.text_disabled));
+                ui.add_space(8.0);
+                ui.label(RichText::new("—").size(12.0).color(p.text_disabled));
+                ui.add_space(16.0);
+
+                // Digital Clock
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("🕒").size(12.0).color(p.text_secondary));
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new(virtual_time_str)
                             .family(egui::FontFamily::Monospace)
-                            .size(13.0)
-                            .strong()
-                            .color(p.accent),
+                            .size(12.5)
+                            .color(p.text_primary),
                     );
                 });
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if secondary_button(ui, "Save Experiment").clicked() {
-                    *on_save_experiment = true;
-                }
+                ui.add_space(16.0);
+
+                // Status dot: ● Ready
+                ui.horizontal(|ui| {
+                    let (status_text, status_col) = if *playback == PlaybackState::Running {
+                        ("● Running", p.accent_blue)
+                    } else {
+                        ("● Ready", p.accent_green)
+                    };
+                    ui.label(
+                        RichText::new(status_text)
+                            .size(11.5)
+                            .strong()
+                            .color(status_col),
+                    );
+                });
             });
         });
     }

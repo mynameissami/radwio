@@ -160,11 +160,15 @@ mod tests {
 
     #[test]
     fn test_sf_impacts_toa() {
-        let mut config_sf7 = RadioConfiguration::default();
-        config_sf7.spreading_factor = SpreadingFactor::SF7;
+        let config_sf7 = RadioConfiguration {
+            spreading_factor: SpreadingFactor::SF7,
+            ..Default::default()
+        };
 
-        let mut config_sf12 = RadioConfiguration::default();
-        config_sf12.spreading_factor = SpreadingFactor::SF12;
+        let config_sf12 = RadioConfiguration {
+            spreading_factor: SpreadingFactor::SF12,
+            ..Default::default()
+        };
 
         let toa_sf7 = config_sf7.calculate_time_on_air_ms(20);
         let toa_sf12 = config_sf12.calculate_time_on_air_ms(20);

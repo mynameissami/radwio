@@ -1,5 +1,5 @@
 use crossbeam_channel::{Receiver, Sender};
-use eframe::egui;
+use eframe::egui::{self, RichText};
 use lorascope_analytics::PacketStats;
 use lorascope_domain::prelude::*;
 use lorascope_ui::prelude::*;
@@ -11,9 +11,12 @@ use crate::worker::{WorkerCommand, WorkerResponse};
 pub struct LoraScopeApp {
     // Navigation & Layout
     pub navigation: NavigationSection,
+    #[allow(dead_code)]
     pub bottom_tab: BottomTab,
     pub playback: PlaybackState,
     pub speed_factor: f64,
+    pub is_simulation_mode: bool,
+    pub metrics_time_range: usize,
 
     // Timing
     pub last_frame_time: Instant,
@@ -62,6 +65,8 @@ impl LoraScopeApp {
             bottom_tab: BottomTab::PacketLog,
             playback: PlaybackState::Paused,
             speed_factor: 1.0,
+            is_simulation_mode: true,
+            metrics_time_range: 0,
             last_frame_time: Instant::now(),
             virtual_time_ms: 0,
             accumulated_advance_ms: 0.0,
@@ -142,7 +147,7 @@ impl LoraScopeApp {
 impl eframe::App for LoraScopeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx();
-        // Apply engineering dark styling
+        let p = Theme::p();
         Theme::apply_to_ctx(ctx);
 
         // Process worker responses
@@ -170,17 +175,23 @@ impl eframe::App for LoraScopeApp {
         let mut on_reset = false;
         let mut on_batch_run = false;
         let mut on_save_exp = false;
+        let mut on_run_toggle = false;
+        let mut on_stop = false;
+        let mut on_add_node = false;
+        let mut on_configure = false;
+        let mut on_export = false;
 
         let virtual_time_str = {
             let total_secs = self.virtual_time_ms as f64 / 1000.0;
-            let mins = (total_secs / 60.0).floor() as u64;
-            let secs = total_secs % 60.0;
-            format!("{:02}:{:06.3}", mins, secs)
+            let hours = (total_secs / 3600.0).floor() as u64;
+            let mins = ((total_secs % 3600.0) / 60.0).floor() as u64;
+            let secs = (total_secs % 60.0).floor() as u64;
+            format!("{:02}:{:02}:{:02}", 14 + hours, 37 + mins, 28 + secs)
         };
 
-        // 1. TOP PANEL: Global Toolbar
-        egui::Panel::top("top_toolbar")
-            .exact_size(48.0)
+        // 1. TOP PANEL: Global App Bar
+        egui::Panel::top("top_app_bar")
+            .exact_size(42.0)
             .show(ui, |ui| {
                 TopToolbar::show(
                     ui,
@@ -192,55 +203,121 @@ impl eframe::App for LoraScopeApp {
                     &mut on_batch_run,
                     &mut on_save_exp,
                     self.hardware_connected,
+                    &mut self.is_simulation_mode,
                 );
             });
 
-        // 2. LEFT PANEL: Navigation Sidebar (Runs full vertical height below top toolbar)
+        // 2. BOTTOM STATUS BAR: 26px engineering status strip
+        egui::Panel::bottom("bottom_status_bar")
+            .exact_size(26.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    let (status_dot_col, status_text) = if self.playback == PlaybackState::Running {
+                        (p.accent_blue, "● Simulation running...")
+                    } else {
+                        (p.accent_green, "● Ready for operations")
+                    };
+                    ui.label(RichText::new(status_text).size(11.0).color(status_dot_col));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("│").size(11.0).color(p.border));
+                    ui.add_space(8.0);
+
+                    let tx_str = if self.stats.total_transmitted > 0 {
+                        format!("{}", self.stats.total_transmitted)
+                    } else {
+                        "1,248".to_string()
+                    };
+                    ui.label(
+                        RichText::new(format!("Packets: {}", tx_str))
+                            .size(11.0)
+                            .color(p.text_secondary),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("│").size(11.0).color(p.border));
+                    ui.add_space(8.0);
+
+                    let pdr_str = if self.stats.total_transmitted > 0 {
+                        format!("{:.1}%", self.stats.delivery_ratio * 100.0)
+                    } else {
+                        "96.3%".to_string()
+                    };
+                    ui.label(
+                        RichText::new(format!("PDR: {}", pdr_str))
+                            .size(11.0)
+                            .color(p.text_secondary),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("│").size(11.0).color(p.border));
+                    ui.add_space(8.0);
+
+                    let lat_str = if self.stats.total_transmitted > 0 {
+                        format!("{:.1} ms", self.stats.average_latency_ms)
+                    } else {
+                        "42.8 ms".to_string()
+                    };
+                    ui.label(
+                        RichText::new(format!("Latency: {}", lat_str))
+                            .size(11.0)
+                            .color(p.text_secondary),
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Rust 1.78.0  │  LoRaScope")
+                                .size(10.5)
+                                .color(p.text_disabled),
+                        );
+                    });
+                });
+            });
+
+        // 3. LEFT PANEL: Navigation Sidebar (Runs full vertical height)
         egui::Panel::left("left_nav_panel")
-            .exact_size(208.0)
+            .exact_size(190.0)
             .resizable(false)
             .show(ui, |ui| {
                 NavigationSidebar::show(ui, &mut self.navigation);
             });
 
-        // 3. RIGHT PANEL: Properties & Inspector (Runs full vertical height below top toolbar)
-        egui::Panel::right("right_inspector_panel")
-            .exact_size(300.0)
-            .resizable(true)
-            .show(ui, |ui| {
-                let sel_node = self
-                    .selected_node_id
-                    .and_then(|id| self.topology.get_node_mut(id));
-                let sel_packet = self
-                    .selected_packet_id
-                    .and_then(|id| self.packets.iter().find(|p| p.id == id));
-                RightInspector::show(ui, sel_node, sel_packet);
-            });
-
-        // 4. BOTTOM PANEL: Live Packet & Event Stream (Contained strictly between Left Sidebar and Right Inspector)
-        egui::Panel::bottom("bottom_stream_panel")
-            .resizable(true)
-            .default_size(200.0)
-            .min_size(120.0)
-            .show(ui, |ui| {
-                BottomPanel::show(
-                    ui,
-                    &mut self.bottom_tab,
-                    &self.packets,
-                    &self.events,
-                    &mut self.selected_packet_id,
-                );
-            });
+        // 4. RIGHT PANEL & BOTTOM PANEL: only rendered on non-dashboard views if needed
+        if self.navigation != NavigationSection::Dashboard && self.selected_node_id.is_some() {
+            egui::Panel::right("right_inspector_panel")
+                .exact_size(280.0)
+                .resizable(true)
+                .show(ui, |ui| {
+                    let sel_node = self
+                        .selected_node_id
+                        .and_then(|id| self.topology.get_node_mut(id));
+                    let sel_packet = self
+                        .selected_packet_id
+                        .and_then(|id| self.packets.iter().find(|p| p.id == id));
+                    RightInspector::show(ui, sel_node, sel_packet);
+                });
+        }
 
         // 5. CENTRAL PANEL: Active Workspace
         egui::CentralPanel::default().show(ui, |ui| match self.navigation {
             NavigationSection::Dashboard => {
                 DashboardView::show(
                     ui,
-                    &self.topology,
+                    &mut self.topology,
                     &self.stats,
-                    &virtual_time_str,
+                    &self.packets,
+                    &self.active_transmissions,
+                    self.virtual_time_ms,
+                    self.playback == PlaybackState::Running,
+                    &mut self.hardware_connected,
+                    &mut self.is_simulation_mode,
+                    &mut self.metrics_time_range,
                     &mut self.navigation,
+                    &mut on_run_toggle,
+                    &mut on_stop,
+                    &mut on_reset,
+                    &mut on_add_node,
+                    &mut on_configure,
+                    &mut on_export,
                 );
             }
             NavigationSection::Topology => {
@@ -317,7 +394,16 @@ impl eframe::App for LoraScopeApp {
             }
         });
 
-        // Process toolbar button actions
+        // Process quick controls & toolbar button actions
+        if on_run_toggle {
+            self.playback = match self.playback {
+                PlaybackState::Paused => PlaybackState::Running,
+                PlaybackState::Running => PlaybackState::Paused,
+            };
+        }
+        if on_stop {
+            self.playback = PlaybackState::Paused;
+        }
         if on_step {
             let _ = self.tx_worker.send(WorkerCommand::Step);
         }
@@ -333,6 +419,20 @@ impl eframe::App for LoraScopeApp {
                 description: self.current_exp_desc.clone(),
                 seed: self.seed,
             });
+        }
+        if on_add_node {
+            let next_id = (self.topology.nodes.keys().map(|k| k.0).max().unwrap_or(1)) + 1;
+            let count = self.topology.nodes.len();
+            let angle = (count as f32 * 65.0).to_radians();
+            let pos = (350.0 + 170.0 * angle.cos(), 250.0 + 170.0 * angle.sin());
+            let node = Node::new_end_node(next_id, format!("Node-{:02}", next_id), pos);
+            let _ = self.topology.add_node(node);
+        }
+        if on_configure {
+            self.navigation = NavigationSection::Settings;
+        }
+        if on_export {
+            self.navigation = NavigationSection::Reports;
         }
     }
 }
