@@ -1,6 +1,6 @@
-# LoRaScope 📡
+# radwio
 
-**LoRaScope** is an advanced, engineering-focused native desktop application for simulating, monitoring, analyzing, and experimenting with LoRa-based communication networks.
+**radwio** is an advanced, engineering-focused native desktop application for simulating, monitoring, analyzing, and experimenting with LoRa & Wio-E5 communication networks.
 
 Developed in **Rust** with **egui / eframe**, it combines a configurable discrete-event software-defined network simulator with SQLite persistence, deep network analytics, real Linux POSIX serial integration with the **Seeed Studio Wio-E5 Development Kit**, and power measurement workflows for the **Nordic Power Profiler Kit II (PPK2)**.
 
@@ -33,14 +33,14 @@ The project uses a clean multi-crate Rust workspace:
 
 ```text
 crates/
-├── lorascope-domain      # Pure domain entities (Node, Packet, Radio, Topology, Event, Experiment)
-├── lorascope-simulation  # Discrete-event engine, scheduler, channel model, virtual clock
-├── lorascope-storage     # SQLite persistence via rusqlite, schema migrations, repositories
-├── lorascope-ui          # Dark engineering theme, 2D topology painter, views, and inspector
-├── lorascope-app         # Native desktop binary entry point, worker thread coordination
-├── lorascope-analytics   # Packet and network statistics calculators (delivery ratio, latency)
-├── lorascope-hardware    # Hardware abstraction layer and mock Wio-E5 adapter
-└── lorascope-import      # Nordic PPK2 CSV measurement importer
+├── radwio-domain      # Pure domain entities (Node, Packet, Radio, Topology, Event, Experiment)
+├── radwio-simulation  # Discrete-event engine, scheduler, channel model, virtual clock
+├── radwio-storage     # SQLite persistence via rusqlite, schema migrations, repositories
+├── radwio-ui          # Dark engineering theme, 2D topology painter, views, and inspector
+├── radwio-app         # Native desktop binary entry point, worker thread coordination
+├── radwio-analytics   # Packet and network statistics calculators (delivery ratio, latency)
+├── radwio-hardware    # Hardware abstraction layer and mock Wio-E5 adapter
+└── radwio-import      # Nordic PPK2 CSV measurement importer
 ```
 
 ---
@@ -66,8 +66,8 @@ cargo clippy --workspace -- -D warnings
 # Build the release binary
 cargo build --release --workspace
 
-# Launch LoRaScope
-cargo run --release -p lorascope-app
+# Launch radwio
+cargo run --release -p radwio-app --bin radwio
 ```
 
 ---
@@ -77,19 +77,19 @@ cargo run --release -p lorascope-app
 Run the end-to-end integration test demonstrating the complete simulation and persistence pipeline:
 
 ```bash
-cargo test -p lorascope-app --test simulation_flow
+cargo test -p radwio-app --test simulation_flow
 ```
 
 ---
 
 ## 📜 Documentation
 
-- [PRD (Product Requirements Document)](file:///mnt/data/Projects/LoRaScope/docs/PRD.md)
-- [Software Architecture Document](file:///mnt/data/Projects/LoRaScope/docs/ARCHITECTURE.md)
-- [Development Roadmap](file:///mnt/data/Projects/LoRaScope/docs/ROADMAP.md)
-- [ADR 0001: Workspace & Concurrency Architecture](file:///mnt/data/Projects/LoRaScope/docs/decisions/0001-workspace-and-concurrency.md)
-- [ADR 0002: Lightweight P2P Wire Packet Format (`WireFrame v1`)](file:///mnt/data/Projects/LoRaScope/docs/decisions/0002-wire-packet-format.md)
-- [Research: Wio-E5 AT Firmware & Packet Formats](file:///mnt/data/Projects/LoRaScope/docs/research/wio_e5_and_packet_formats.md)
+- [PRD (Product Requirements Document)](docs/PRD.md)
+- [Software Architecture Document](docs/ARCHITECTURE.md)
+- [Development Roadmap](docs/ROADMAP.md)
+- [ADR 0001: Workspace & Concurrency Architecture](docs/decisions/0001-workspace-and-concurrency.md)
+- [ADR 0002: Lightweight P2P Wire Packet Format (`WireFrame v1`)](docs/decisions/0002-wire-packet-format.md)
+- [Research: Wio-E5 AT Firmware & Packet Formats](docs/research/wio_e5_and_packet_formats.md)
 
 ---
 

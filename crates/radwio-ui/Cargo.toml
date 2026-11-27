@@ -1,0 +1,21 @@
+[package]
+name = "radwio-ui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+radwio-domain = { workspace = true }
+radwio-simulation = { workspace = true }
+radwio-storage = { workspace = true }
+radwio-analytics = { workspace = true }
+radwio-hardware = { workspace = true }
+radwio-import = { workspace = true }
+egui = { workspace = true }
+egui_extras = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+rand = { workspace = true }
+crossbeam-channel = { workspace = true }
+tracing = { workspace = true }

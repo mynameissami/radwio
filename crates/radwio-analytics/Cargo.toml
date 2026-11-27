@@ -1,0 +1,10 @@
+[package]
+name = "radwio-analytics"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+radwio-domain = { workspace = true }
+serde = { workspace = true }

@@ -1,4 +1,4 @@
-# LoRaScope — Development Roadmap & Phase Status
+# radwio — Development Roadmap & Phase Status
 
 | Phase | Milestone | Description | Status |
 |:---:|:---|:---|:---:|

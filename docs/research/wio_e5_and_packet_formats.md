@@ -9,7 +9,7 @@ The Seeed Studio Wio-E5 Development Kit features an integrated STM32WLE5JC SoC c
   - `AT` -> `+AT: OK`
   - `AT+VER` -> returns firmware version (e.g. `+VER: 4.0.11`)
   - `AT+ID` -> returns DevAddr, DevEui, AppEui
-- Safety policy in LoRaScope:
+- Safety policy in radwio:
   - Category 1 (Read-only identification): Always safe.
   - Category 2 (Configuration query): Safe.
   - Category 3 (Configuration mutation): Requires user confirmation.
@@ -28,6 +28,6 @@ The Seeed Studio Wio-E5 Development Kit features an integrated STM32WLE5JC SoC c
 | Educational Utility | High for physical layer & link study | High for IoT standards study |
 
 ### Recommendation
-For the initial phases of LoRaScope:
+For the initial phases of radwio:
 1. The simulator operates on an abstract internal packet format (`PacketHeader` + flexible payload) unconstrained by physical framing overhead.
 2. When physical transmission is verified on Wio-E5 in Phase 6, a lightweight point-to-point frame format (Source ID, Destination ID, Sequence, Payload) will be used over `AT+TEST=TXLRPKT`.

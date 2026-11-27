@@ -6,11 +6,11 @@
 
 ## Context
 
-In raw LoRa P2P test mode (`AT+TEST=TXLRPKT` / `AT+TEST=RXLRPKT`), Wio-E5 transceivers transmit and receive unstructured PHY byte payloads with no built-in addressing, hop tracking, sequence numbering, or application-level frame integrity beyond optional PHY CRC. To correlate frames across simulation, real Wio-E5 RX captures, and multi-hop relay tests, LoRaScope needs a compact, deterministic binary wire codec.
+In raw LoRa P2P test mode (`AT+TEST=TXLRPKT` / `AT+TEST=RXLRPKT`), Wio-E5 transceivers transmit and receive unstructured PHY byte payloads with no built-in addressing, hop tracking, sequence numbering, or application-level frame integrity beyond optional PHY CRC. To correlate frames across simulation, real Wio-E5 RX captures, and multi-hop relay tests, radwio needs a compact, deterministic binary wire codec.
 
 ## Decision
 
-Define `lorascope_domain::wire::WireFrame` (version `0x01`) with an 11-byte header, variable payload (up to 242 bytes), and trailing 2-byte **CRC-16/CCITT-FALSE** (`poly = 0x1021`, `init = 0xFFFF`, big-endian):
+Define `radwio_domain::wire::WireFrame` (version `0x01`) with an 11-byte header, variable payload (up to 242 bytes), and trailing 2-byte **CRC-16/CCITT-FALSE** (`poly = 0x1021`, `init = 0xFFFF`, big-endian):
 
 | Offset | Size | Field | Notes |
 | --- | --- | --- | --- |

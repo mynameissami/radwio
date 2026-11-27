@@ -1,19 +1,19 @@
-# LoRaScope — Software Architecture Document (SAD)
+# radwio — Software Architecture Document (SAD)
 
 ## 1. Architectural Approach
 
-LoRaScope employs a decoupled, layered architecture adhering to separation of concerns. Domain entities, simulation algorithms, database persistence, and presentation layers reside in separate crates within a single Cargo workspace.
+radwio employs a decoupled, layered architecture adhering to separation of concerns. Domain entities, simulation algorithms, database persistence, and presentation layers reside in separate crates within a single Cargo workspace.
 
 ```mermaid
 graph TD
-    App["lorascope-app<br/>(Binary & Native Window Runner)"]
-    UI["lorascope-ui<br/>(egui / eframe presentation)"]
-    Sim["lorascope-simulation<br/>(Discrete-Event Engine)"]
-    Store["lorascope-storage<br/>(SQLite Persistence)"]
-    Analytics["lorascope-analytics<br/>(Metrics Calculation)"]
-    Hw["lorascope-hardware<br/>(Wio-E5 Serial Adapter)"]
-    Import["lorascope-import<br/>(PPK2 CSV Importer)"]
-    Domain["lorascope-domain<br/>(Pure Entities & Types)"]
+    App["radwio-app<br/>(Binary & Native Window Runner)"]
+    UI["radwio-ui<br/>(egui / eframe presentation)"]
+    Sim["radwio-simulation<br/>(Discrete-Event Engine)"]
+    Store["radwio-storage<br/>(SQLite Persistence)"]
+    Analytics["radwio-analytics<br/>(Metrics Calculation)"]
+    Hw["radwio-hardware<br/>(Wio-E5 Serial Adapter)"]
+    Import["radwio-import<br/>(PPK2 CSV Importer)"]
+    Domain["radwio-domain<br/>(Pure Entities & Types)"]
 
     App --> UI
     App --> Sim
@@ -44,7 +44,7 @@ To guarantee a stutter-free 60 FPS user interface, all compute-heavy simulation 
 
 ## 3. Crate Breakdown
 
-1. **`lorascope-domain`**: Zero-dependency domain model crate.
+1. **`radwio-domain`**: Zero-dependency domain model crate.
    - `Node`, `NodeId`, `NodeRole`, `NodeStatus`
    - `RadioConfiguration` (Spreading Factor, Bandwidth, Coding Rate, TOA calculation)
    - `Packet`, `PacketHeader`, `PacketId`, `PacketStatus`
@@ -52,18 +52,18 @@ To guarantee a stutter-free 60 FPS user interface, all compute-heavy simulation 
    - `SimulationEvent`, `SimulationEventRecord`
    - `Experiment`, `DataSource`
 
-2. **`lorascope-simulation`**:
+2. **`radwio-simulation`**:
    - `VirtualTime`: Discrete simulation clock.
    - `EventScheduler`: Reverse-ordered priority queue (`BinaryHeap`) of scheduled items.
    - `ChannelModel`: Packet drop decisions, RSSI/SNR signal quality, and collision checking.
    - `SimulationEngine`: Re-seedable, deterministic orchestrator of virtual star networks.
 
-3. **`lorascope-storage`**:
+3. **`radwio-storage`**:
    - `DatabaseManager`: Opens file-based or in-memory SQLite connections with WAL mode enabled.
    - `migrations`: Embedded versioned SQL migrations (`001_initial_schema`).
    - `ExperimentRepository`: CRUD for experiments, topologies, and packet logs.
 
-4. **`lorascope-ui`**:
+4. **`radwio-ui`**:
    - `Theme`: Engineering dark palette (slate dark `#0F1218`, electric cyan `#00E5FF`, LoRa green `#00E676`).
    - `NavigationSidebar`: Multi-section tab navigation.
    - `TopToolbar`: Playback controls, speed multiplier, virtual clock, status pills.
@@ -71,5 +71,5 @@ To guarantee a stutter-free 60 FPS user interface, all compute-heavy simulation 
    - `RightInspector`: Contextual properties editor.
    - `BottomPanel`: Live packet table and event log.
 
-5. **`lorascope-app`**:
+5. **`radwio-app`**:
    - Native application runner using `eframe::run_native`.

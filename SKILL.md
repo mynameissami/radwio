@@ -1,13 +1,13 @@
 ---
 name: egui-design
-description: Visual design system and workflow for the LoRaScope egui/eframe UI (crate lorascope-ui). Use whenever restyling, adding, or reviewing any UI code so the app looks like a calm, modern dark engineering instrument instead of default egui.
+description: Visual design system and workflow for the radwio egui/eframe UI (crate radwio-ui). Use whenever restyling, adding, or reviewing any UI code so the app looks like a calm, modern dark engineering instrument instead of default egui.
 ---
 
-# LoRaScope egui Design System
+# radwio egui Design System
 
 Goal: a sleek, modern, dark "instrument" UI in the spirit of Linear, Grafana and Zed. Dense but breathable, high contrast where it matters, quiet everywhere else. It must never look like default egui.
 
-Scope: only touch `lorascope-ui` (and `lorascope-app` for font/theme setup at startup). Do not change domain, simulation, storage or worker-channel logic.
+Scope: only touch `radwio-ui` (and `radwio-app` for font/theme setup at startup). Do not change domain, simulation, storage or worker-channel logic.
 
 ## 0. Known problems to fix (from the current UI)
 - Too many competing accent colors (cyan, green, amber, red, purple, blue).
@@ -19,9 +19,9 @@ Scope: only touch `lorascope-ui` (and `lorascope-app` for font/theme setup at st
 - Page title, status pill and section headings have no clear hierarchy.
 
 ## 1. Architecture rules
-1. All styling lives in `lorascope-ui/src/theme.rs`, applied once at startup (`ctx.set_visuals`, `ctx.set_style`, `ctx.set_fonts`). Panels never set colors, rounding or spacing ad hoc.
+1. All styling lives in `radwio-ui/src/theme.rs`, applied once at startup (`ctx.set_visuals`, `ctx.set_style`, `ctx.set_fonts`). Panels never set colors, rounding or spacing ad hoc.
 2. Define a `Palette` struct and expose it via a `theme::palette()` helper. No raw `Color32::from_rgb(..)` literals outside `theme.rs`.
-3. Reusable widgets go in `lorascope-ui/src/widgets/`. Panels compose these instead of hand-building `Frame`s:
+3. Reusable widgets go in `radwio-ui/src/widgets/`. Panels compose these instead of hand-building `Frame`s:
    - `card(ui, |ui| ..)` and `section_header(ui, icon, title, subtitle)`
    - `status_pill(ui, Status, text)` and `provenance_badge(ui, Provenance)`
    - `primary_button`, `secondary_button`, `icon_button`

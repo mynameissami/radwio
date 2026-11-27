@@ -1,4 +1,4 @@
-# LoRaScope — Product Requirements, Software Architecture & Development Roadmap
+# radwio — Product Requirements, Software Architecture & Development Roadmap
 
 **Document version:** 1.0  
 **Status:** Refined baseline specification  
@@ -13,7 +13,7 @@
 
 ## 1.1 Product overview
 
-LoRaScope is an advanced, engineering-focused desktop application for simulating, monitoring, analyzing, and experimenting with LoRa-based communication networks.
+radwio is an advanced, engineering-focused desktop application for simulating, monitoring, analyzing, and experimenting with LoRa-based communication networks.
 
 The application will combine a configurable software-defined network simulator with real hardware interaction through the Wio-E5 Development Kit.
 
@@ -27,7 +27,7 @@ It will provide a unified environment for:
 - Importing and analyzing power-consumption measurements from the Nordic PPK2.
 - Organizing experiments and exporting results.
 
-LoRaScope will be developed primarily in Rust, with egui/eframe providing the native desktop interface.
+radwio will be developed primarily in Rust, with egui/eframe providing the native desktop interface.
 
 ## 1.2 Product vision
 
@@ -87,7 +87,7 @@ Use a consistent dark engineering theme initially, with a light theme considered
 
 ## FR-02: Application operating modes
 
-LoRaScope will be one application with switchable operating modes.
+radwio will be one application with switchable operating modes.
 
 ### Simulation Mode
 
@@ -158,7 +158,7 @@ Mesh routing must be implemented as an explicit network-layer behavior, not assu
 
 ## FR-04: Advanced packet simulation
 
-The simulator is a major component of LoRaScope.
+The simulator is a major component of radwio.
 
 It should eventually support:
 
@@ -428,7 +428,7 @@ Likewise, the hardware adapter must not depend on the simulator.
 ## 4.2 Proposed project structure
 
 ```text
-lorascope/
+radwio/
 ├── Cargo.toml
 ├── Cargo.lock
 ├── README.md
@@ -442,14 +442,14 @@ lorascope/
 ├── assets/
 │
 ├── crates/
-│   ├── lorascope-app/
+│   ├── radwio-app/
 │   │   ├── src/
 │   │   │   ├── main.rs
 │   │   │   ├── app.rs
 │   │   │   ├── navigation.rs
 │   │   │   └── state.rs
 │   │
-│   ├── lorascope-ui/
+│   ├── radwio-ui/
 │   │   └── src/
 │   │       ├── dashboard/
 │   │       ├── topology/
@@ -460,7 +460,7 @@ lorascope/
 │   │       ├── power/
 │   │       └── components/
 │   │
-│   ├── lorascope-domain/
+│   ├── radwio-domain/
 │   │   └── src/
 │   │       ├── node.rs
 │   │       ├── packet.rs
@@ -469,7 +469,7 @@ lorascope/
 │   │       ├── event.rs
 │   │       └── experiment.rs
 │   │
-│   ├── lorascope-simulation/
+│   ├── radwio-simulation/
 │   │   └── src/
 │   │       ├── engine.rs
 │   │       ├── scheduler.rs
@@ -479,7 +479,7 @@ lorascope/
 │   │       ├── statistics.rs
 │   │       └── topology/
 │   │
-│   ├── lorascope-hardware/
+│   ├── radwio-hardware/
 │   │   └── src/
 │   │       ├── device.rs
 │   │       ├── serial.rs
@@ -489,20 +489,20 @@ lorascope/
 │   │       └── adapters/
 │   │           └── wio_e5/
 │   │
-│   ├── lorascope-storage/
+│   ├── radwio-storage/
 │   │   └── src/
 │   │       ├── database.rs
 │   │       ├── migrations/
 │   │       ├── experiments.rs
 │   │       └── repository.rs
 │   │
-│   ├── lorascope-analytics/
+│   ├── radwio-analytics/
 │   │   └── src/
 │   │       ├── packet_stats.rs
 │   │       ├── network_stats.rs
 │   │       └── power_stats.rs
 │   │
-│   └── lorascope-import/
+│   └── radwio-import/
 │       └── src/
 │           ├── csv.rs
 │           └── ppk2.rs
@@ -971,7 +971,7 @@ Acceptance criteria:
 
 ## Phase 8 — Experiment comparison and export
 
-**Goal:** Make LoRaScope useful for organized engineering research.
+**Goal:** Make radwio useful for organized engineering research.
 
 Tasks:
 
@@ -1175,4 +1175,4 @@ Do not begin by implementing every advanced simulation feature or the complete h
 
 **The first meaningful release should be a working desktop application that can create virtual nodes, run a star-network simulation, and inspect its generated packets.**
 
-This gives LoRaScope a real foundation before hardware integration begins.
+This gives radwio a real foundation before hardware integration begins.

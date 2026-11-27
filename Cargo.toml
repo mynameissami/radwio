@@ -1,22 +1,22 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/lorascope-domain",
-    "crates/lorascope-simulation",
-    "crates/lorascope-storage",
-    "crates/lorascope-ui",
-    "crates/lorascope-app",
-    "crates/lorascope-hardware",
-    "crates/lorascope-analytics",
-    "crates/lorascope-import",
+    "crates/radwio-domain",
+    "crates/radwio-simulation",
+    "crates/radwio-storage",
+    "crates/radwio-ui",
+    "crates/radwio-app",
+    "crates/radwio-hardware",
+    "crates/radwio-analytics",
+    "crates/radwio-import",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["LoRaScope Contributors"]
+authors = ["radwio Contributors"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/lorascope/lorascope"
+repository = "https://github.com/radwio/radwio"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -34,10 +34,10 @@ eframe = { version = "0.36.2", default-features = false, features = ["default_fo
 egui = "0.36.2"
 egui_extras = "0.36.2"
 
-lorascope-domain = { path = "crates/lorascope-domain" }
-lorascope-simulation = { path = "crates/lorascope-simulation" }
-lorascope-storage = { path = "crates/lorascope-storage" }
-lorascope-ui = { path = "crates/lorascope-ui" }
-lorascope-hardware = { path = "crates/lorascope-hardware" }
-lorascope-analytics = { path = "crates/lorascope-analytics" }
-lorascope-import = { path = "crates/lorascope-import" }
+radwio-domain = { path = "crates/radwio-domain" }
+radwio-simulation = { path = "crates/radwio-simulation" }
+radwio-storage = { path = "crates/radwio-storage" }
+radwio-ui = { path = "crates/radwio-ui" }
+radwio-hardware = { path = "crates/radwio-hardware" }
+radwio-analytics = { path = "crates/radwio-analytics" }
+radwio-import = { path = "crates/radwio-import" }

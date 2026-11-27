@@ -1278,112 +1278,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
-name = "lorascope-analytics"
-version = "0.1.0"
-dependencies = [
- "lorascope-domain",
- "serde",
-]
-
-[[package]]
-name = "lorascope-app"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "crossbeam-channel",
- "eframe",
- "egui",
- "lorascope-analytics",
- "lorascope-domain",
- "lorascope-hardware",
- "lorascope-import",
- "lorascope-simulation",
- "lorascope-storage",
- "lorascope-ui",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "lorascope-domain"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "lorascope-hardware"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "libc",
- "lorascope-domain",
- "serde",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "lorascope-import"
-version = "0.1.0"
-dependencies = [
- "lorascope-domain",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "lorascope-simulation"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "lorascope-domain",
- "rand",
- "rand_chacha",
- "serde",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "lorascope-storage"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "lorascope-domain",
- "rusqlite",
- "serde_json",
- "thiserror 2.0.21",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "lorascope-ui"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "crossbeam-channel",
- "egui",
- "egui_extras",
- "lorascope-analytics",
- "lorascope-domain",
- "lorascope-hardware",
- "lorascope-import",
- "lorascope-simulation",
- "lorascope-storage",
- "rand",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2118,6 +2012,112 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "radwio-analytics"
+version = "0.1.0"
+dependencies = [
+ "radwio-domain",
+ "serde",
+]
+
+[[package]]
+name = "radwio-app"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "crossbeam-channel",
+ "eframe",
+ "egui",
+ "radwio-analytics",
+ "radwio-domain",
+ "radwio-hardware",
+ "radwio-import",
+ "radwio-simulation",
+ "radwio-storage",
+ "radwio-ui",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "radwio-domain"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "radwio-hardware"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "radwio-domain",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "radwio-import"
+version = "0.1.0"
+dependencies = [
+ "radwio-domain",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "radwio-simulation"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "radwio-domain",
+ "rand",
+ "rand_chacha",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "radwio-storage"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "radwio-domain",
+ "rusqlite",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "radwio-ui"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "crossbeam-channel",
+ "egui",
+ "egui_extras",
+ "radwio-analytics",
+ "radwio-domain",
+ "radwio-hardware",
+ "radwio-import",
+ "radwio-simulation",
+ "radwio-storage",
+ "rand",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "rand"

@@ -1,4 +1,4 @@
-# LoRaScope — Product Requirements Document (PRD)
+# radwio — Product Requirements Document (PRD)
 
 **Status:** Approved Baseline Specification  
 **Version:** 1.0  
@@ -9,7 +9,7 @@
 
 ## 1. Product Overview
 
-LoRaScope is an advanced, engineering-focused desktop application designed for simulating, monitoring, analyzing, and experimenting with LoRa-based communication networks.
+radwio is an advanced, engineering-focused desktop application designed for simulating, monitoring, analyzing, and experimenting with LoRa-based communication networks.
 
 It provides a unified, highly responsive environment for:
 1. Configuring and deploying virtual LoRa star topologies.
