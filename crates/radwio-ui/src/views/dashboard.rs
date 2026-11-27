@@ -332,7 +332,7 @@ impl DashboardView {
                 let w_col1 = (total_w * 0.38).max(200.0);
                 let w_col2 = (total_w - w_col0 - w_col1).max(190.0);
 
-                ui.horizontal(|ui| {
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
                     ui.allocate_ui_with_layout(
                         Vec2::new(w_col0, 266.0),
                         Layout::top_down(Align::Min),
@@ -395,7 +395,7 @@ impl DashboardView {
                 ui.add_space(8.0);
 
                 // ── ROW 4: Bottom Section (40% : 38% : 22%) ──────────────────
-                ui.horizontal(|ui| {
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
                     ui.allocate_ui_with_layout(
                         Vec2::new(w_col0, 200.0),
                         Layout::top_down(Align::Min),

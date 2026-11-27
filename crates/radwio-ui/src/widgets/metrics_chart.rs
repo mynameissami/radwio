@@ -23,7 +23,9 @@ impl PerformanceMetricsChart {
             .corner_radius(10)
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
+                ui.set_min_height(238.0);
                 let range_pills = |ui: &mut Ui, selected_range: &mut usize| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
                     let ranges = ["24h", "6h", "1h", "15m", "5m", "1m"];
                     let rev_idx = [5, 4, 3, 2, 1, 0];
                     for (label, &idx) in ranges.iter().zip(rev_idx.iter()) {
@@ -40,7 +42,7 @@ impl PerformanceMetricsChart {
                                     .fill(bg)
                                     .stroke(Stroke::new(1.0, border))
                                     .corner_radius(4)
-                                    .min_size(Vec2::new(24.0, 18.0)),
+                                    .min_size(Vec2::new(22.0, 18.0)),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
 
@@ -50,13 +52,13 @@ impl PerformanceMetricsChart {
                     }
                 };
 
-                // Header row: prevent overlap on narrow cards by wrapping range pills onto row 2 if < 385px
+                // Header row: keep title and range pills on one row down to 330px; wrap cleanly in an explicit horizontal row if narrower
                 let title = if is_simulation_mode {
                     "Performance Metrics"
                 } else {
                     "Hardware I/O Telemetry"
                 };
-                if ui.available_width() >= 385.0 {
+                if ui.available_width() >= 330.0 {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(title)
@@ -76,8 +78,10 @@ impl PerformanceMetricsChart {
                             .color(p.text_primary),
                     );
                     ui.add_space(4.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        range_pills(ui, selected_range);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            range_pills(ui, selected_range);
+                        });
                     });
                 }
 
