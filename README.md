@@ -95,4 +95,4 @@ cargo test -p radwio-app --test simulation_flow
 
 ## 📄 License
 
-Dual-licensed under MIT or Apache 2.0.
+Licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE).
