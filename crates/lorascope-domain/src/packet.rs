@@ -58,6 +58,16 @@ pub struct Packet {
     pub completed_at_ms: Option<u64>,
     pub rssi_dbm: Option<f32>,
     pub snr_db: Option<f32>,
+    #[serde(default)]
+    pub retry_attempt: u8,
+    #[serde(default)]
+    pub is_duplicate: bool,
+    #[serde(default)]
+    pub ack_received: bool,
+    #[serde(default)]
+    pub hop_count: u8,
+    #[serde(default)]
+    pub loss_reason: Option<String>,
 }
 
 impl Packet {
@@ -91,6 +101,11 @@ impl Packet {
             completed_at_ms: None,
             rssi_dbm: None,
             snr_db: None,
+            retry_attempt: 0,
+            is_duplicate: false,
+            ack_received: false,
+            hop_count: 1,
+            loss_reason: None,
         }
     }
 

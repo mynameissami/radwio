@@ -6,6 +6,24 @@ use lorascope_domain::prelude::*;
 
 use crate::database::{DatabaseManager, StorageError};
 
+#[derive(Debug, Clone)]
+pub struct SavedPowerDataset {
+    pub id: Uuid,
+    pub experiment_id: Option<Uuid>,
+    pub name: String,
+    pub device_name: String,
+    pub supply_voltage_v: f64,
+    pub notes: String,
+    pub sample_count: usize,
+    pub average_current_ma: f64,
+    pub max_current_ma: f64,
+    pub min_current_ma: f64,
+    pub duration_sec: f64,
+    pub total_charge_mah: f64,
+    pub samples_json: String,
+    pub saved_at: DateTime<Utc>,
+}
+
 pub struct ExperimentRepository<'a> {
     db: &'a DatabaseManager,
 }
@@ -255,6 +273,186 @@ impl<'a> ExperimentRepository<'a> {
             ])?;
         }
 
+        Ok(())
+    }
+
+    pub fn load_packets(&self, exp_id: &Uuid) -> Result<Vec<Packet>, StorageError> {
+        let conn = self.db.connection();
+        let id_str = exp_id.to_string();
+
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT id, source_id, destination_id, sequence_number,
+                   spreading_factor, tx_power, airtime_ms, status, payload_preview,
+                   created_at_ms, completed_at_ms, rssi_dbm, snr_db
+            FROM packets WHERE experiment_id = ?1 ORDER BY created_at_ms ASC
+            "#,
+        )?;
+
+        let rows = stmt.query_map(params![id_str], |row| {
+            let id_raw: String = row.get(0)?;
+            let parsed_uuid = Uuid::parse_str(&id_raw).unwrap_or_else(|_| Uuid::new_v4());
+            let source_id: i64 = row.get(1)?;
+            let dest_id: i64 = row.get(2)?;
+            let seq: i64 = row.get(3)?;
+            let sf_val: i64 = row.get(4)?;
+            let tx_power: i64 = row.get(5)?;
+            let airtime_ms: f64 = row.get(6)?;
+            let status_str: String = row.get(7)?;
+            let payload_preview: String = row.get(8)?;
+            let created_at_ms: i64 = row.get(9)?;
+            let completed_at_ms: Option<i64> = row.get(10)?;
+            let rssi_dbm: Option<f64> = row.get(11)?;
+            let snr_db: Option<f64> = row.get(12)?;
+
+            let sf = match sf_val {
+                7 => SpreadingFactor::SF7,
+                8 => SpreadingFactor::SF8,
+                9 => SpreadingFactor::SF9,
+                10 => SpreadingFactor::SF10,
+                11 => SpreadingFactor::SF11,
+                _ => SpreadingFactor::SF12,
+            };
+            let status = match status_str.as_str() {
+                "Delivered" => PacketStatus::Delivered,
+                "Lost" => PacketStatus::Lost,
+                "Collided" => PacketStatus::Collided,
+                "Transmitting" => PacketStatus::Transmitting,
+                _ => PacketStatus::Created,
+            };
+
+            Ok(Packet {
+                id: PacketId(parsed_uuid),
+                header: PacketHeader {
+                    source_id: NodeId(source_id.max(0) as u32),
+                    destination_id: NodeId(dest_id.max(0) as u32),
+                    sequence_number: seq.max(0) as u32,
+                    spreading_factor: sf,
+                    tx_power_dbm: tx_power as i8,
+                    airtime_ms,
+                },
+                payload: payload_preview.as_bytes().to_vec(),
+                payload_preview,
+                status,
+                created_at_ms: created_at_ms.max(0) as u64,
+                transmission_start_ms: Some(created_at_ms.max(0) as u64),
+                completed_at_ms: completed_at_ms.map(|v| v.max(0) as u64),
+                rssi_dbm: rssi_dbm.map(|v| v as f32),
+                snr_db: snr_db.map(|v| v as f32),
+                retry_attempt: 0,
+                is_duplicate: false,
+                ack_received: false,
+                hop_count: 0,
+                loss_reason: None,
+            })
+        })?;
+
+        let mut list = Vec::new();
+        for item in rows {
+            list.push(item?);
+        }
+        Ok(list)
+    }
+
+    pub fn update_experiment_notes(&self, id: &Uuid, notes: &str) -> Result<(), StorageError> {
+        let conn = self.db.connection();
+        conn.execute(
+            "UPDATE experiments SET notes = ?1, updated_at = ?2 WHERE id = ?3",
+            params![notes, Utc::now().to_rfc3339(), id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_power_dataset(&self, ds: &SavedPowerDataset) -> Result<(), StorageError> {
+        let conn = self.db.connection();
+        conn.execute(
+            r#"
+            INSERT INTO power_datasets (
+                id, experiment_id, name, device_name, supply_voltage_v, notes,
+                sample_count, average_current_ma, max_current_ma, min_current_ma,
+                duration_sec, total_charge_mah, samples_json, saved_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            ON CONFLICT(id) DO UPDATE SET
+                experiment_id = excluded.experiment_id,
+                name = excluded.name,
+                device_name = excluded.device_name,
+                supply_voltage_v = excluded.supply_voltage_v,
+                notes = excluded.notes,
+                sample_count = excluded.sample_count,
+                average_current_ma = excluded.average_current_ma,
+                max_current_ma = excluded.max_current_ma,
+                min_current_ma = excluded.min_current_ma,
+                duration_sec = excluded.duration_sec,
+                total_charge_mah = excluded.total_charge_mah,
+                samples_json = excluded.samples_json,
+                saved_at = excluded.saved_at;
+            "#,
+            params![
+                ds.id.to_string(),
+                ds.experiment_id.map(|u| u.to_string()),
+                ds.name,
+                ds.device_name,
+                ds.supply_voltage_v,
+                ds.notes,
+                ds.sample_count as i64,
+                ds.average_current_ma,
+                ds.max_current_ma,
+                ds.min_current_ma,
+                ds.duration_sec,
+                ds.total_charge_mah,
+                ds.samples_json,
+                ds.saved_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_power_datasets(&self) -> Result<Vec<SavedPowerDataset>, StorageError> {
+        let conn = self.db.connection();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT id, experiment_id, name, device_name, supply_voltage_v, notes,
+                   sample_count, average_current_ma, max_current_ma, min_current_ma,
+                   duration_sec, total_charge_mah, samples_json, saved_at
+            FROM power_datasets ORDER BY saved_at DESC
+            "#,
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id_raw: String = row.get(0)?;
+            let exp_raw: Option<String> = row.get(1)?;
+            let saved_raw: String = row.get(13)?;
+            Ok(SavedPowerDataset {
+                id: Uuid::parse_str(&id_raw).unwrap_or_else(|_| Uuid::new_v4()),
+                experiment_id: exp_raw.and_then(|s| Uuid::parse_str(&s).ok()),
+                name: row.get(2)?,
+                device_name: row.get(3)?,
+                supply_voltage_v: row.get(4)?,
+                notes: row.get(5)?,
+                sample_count: row.get::<_, i64>(6)?.max(0) as usize,
+                average_current_ma: row.get(7)?,
+                max_current_ma: row.get(8)?,
+                min_current_ma: row.get(9)?,
+                duration_sec: row.get(10)?,
+                total_charge_mah: row.get(11)?,
+                samples_json: row.get(12)?,
+                saved_at: DateTime::parse_from_rfc3339(&saved_raw)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_power_dataset(&self, id: &Uuid) -> Result<(), StorageError> {
+        let conn = self.db.connection();
+        conn.execute(
+            "DELETE FROM power_datasets WHERE id = ?1",
+            params![id.to_string()],
+        )?;
         Ok(())
     }
 }

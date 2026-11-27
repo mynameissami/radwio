@@ -1,9 +1,10 @@
 use crate::database::StorageError;
 use rusqlite::Connection;
 
-const MIGRATIONS: &[(&str, &str)] = &[(
-    "001_initial_schema",
-    r#"
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "001_initial_schema",
+        r#"
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
@@ -63,7 +64,29 @@ const MIGRATIONS: &[(&str, &str)] = &[(
             FOREIGN KEY(experiment_id) REFERENCES experiments(id) ON DELETE CASCADE
         );
         "#,
-)];
+    ),
+    (
+        "002_power_datasets",
+        r#"
+        CREATE TABLE IF NOT EXISTS power_datasets (
+            id TEXT PRIMARY KEY,
+            experiment_id TEXT,
+            name TEXT NOT NULL,
+            device_name TEXT NOT NULL,
+            supply_voltage_v REAL NOT NULL,
+            notes TEXT NOT NULL,
+            sample_count INTEGER NOT NULL,
+            average_current_ma REAL NOT NULL,
+            max_current_ma REAL NOT NULL,
+            min_current_ma REAL NOT NULL,
+            duration_sec REAL NOT NULL,
+            total_charge_mah REAL NOT NULL,
+            samples_json TEXT NOT NULL,
+            saved_at TEXT NOT NULL
+        );
+        "#,
+    ),
+];
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> {
     conn.execute_batch(

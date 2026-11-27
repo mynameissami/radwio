@@ -45,6 +45,39 @@ pub enum SimulationEvent {
         colliding_with: PacketId,
         timestamp_ms: u64,
     },
+    AckScheduled {
+        packet_id: PacketId,
+        destination_id: NodeId,
+        timestamp_ms: u64,
+    },
+    AckReceived {
+        packet_id: PacketId,
+        source_id: NodeId,
+        timestamp_ms: u64,
+    },
+    TimeoutTriggered {
+        packet_id: PacketId,
+        attempt: u8,
+        timestamp_ms: u64,
+    },
+    RetransmissionScheduled {
+        packet_id: PacketId,
+        attempt: u8,
+        execute_at_ms: u64,
+        timestamp_ms: u64,
+    },
+    DuplicateDetected {
+        source_id: NodeId,
+        seq: u32,
+        timestamp_ms: u64,
+    },
+    PacketForwarded {
+        packet_id: PacketId,
+        via_relay: NodeId,
+        next_hop: NodeId,
+        hop_count: u8,
+        timestamp_ms: u64,
+    },
     NodeStatusChanged {
         node_id: NodeId,
         old_status: NodeStatus,
@@ -56,25 +89,37 @@ pub enum SimulationEvent {
 impl SimulationEvent {
     pub fn timestamp_ms(&self) -> u64 {
         match self {
-            SimulationEvent::PacketCreated { timestamp_ms, .. } => *timestamp_ms,
-            SimulationEvent::TransmissionStarted { timestamp_ms, .. } => *timestamp_ms,
-            SimulationEvent::TransmissionCompleted { timestamp_ms, .. } => *timestamp_ms,
-            SimulationEvent::PacketReceived { timestamp_ms, .. } => *timestamp_ms,
-            SimulationEvent::PacketLost { timestamp_ms, .. } => *timestamp_ms,
-            SimulationEvent::CollisionDetected { timestamp_ms, .. } => *timestamp_ms,
-            SimulationEvent::NodeStatusChanged { timestamp_ms, .. } => *timestamp_ms,
+            Self::PacketCreated { timestamp_ms, .. }
+            | Self::TransmissionStarted { timestamp_ms, .. }
+            | Self::TransmissionCompleted { timestamp_ms, .. }
+            | Self::PacketReceived { timestamp_ms, .. }
+            | Self::PacketLost { timestamp_ms, .. }
+            | Self::CollisionDetected { timestamp_ms, .. }
+            | Self::AckScheduled { timestamp_ms, .. }
+            | Self::AckReceived { timestamp_ms, .. }
+            | Self::TimeoutTriggered { timestamp_ms, .. }
+            | Self::RetransmissionScheduled { timestamp_ms, .. }
+            | Self::DuplicateDetected { timestamp_ms, .. }
+            | Self::PacketForwarded { timestamp_ms, .. }
+            | Self::NodeStatusChanged { timestamp_ms, .. } => *timestamp_ms,
         }
     }
 
     pub fn event_type_name(&self) -> &'static str {
         match self {
-            SimulationEvent::PacketCreated { .. } => "PacketCreated",
-            SimulationEvent::TransmissionStarted { .. } => "TransmissionStarted",
-            SimulationEvent::TransmissionCompleted { .. } => "TransmissionCompleted",
-            SimulationEvent::PacketReceived { .. } => "PacketReceived",
-            SimulationEvent::PacketLost { .. } => "PacketLost",
-            SimulationEvent::CollisionDetected { .. } => "CollisionDetected",
-            SimulationEvent::NodeStatusChanged { .. } => "NodeStatusChanged",
+            Self::PacketCreated { .. } => "PacketCreated",
+            Self::TransmissionStarted { .. } => "TransmissionStarted",
+            Self::TransmissionCompleted { .. } => "TransmissionCompleted",
+            Self::PacketReceived { .. } => "PacketReceived",
+            Self::PacketLost { .. } => "PacketLost",
+            Self::CollisionDetected { .. } => "CollisionDetected",
+            Self::AckScheduled { .. } => "AckScheduled",
+            Self::AckReceived { .. } => "AckReceived",
+            Self::TimeoutTriggered { .. } => "TimeoutTriggered",
+            Self::RetransmissionScheduled { .. } => "RetransmissionScheduled",
+            Self::DuplicateDetected { .. } => "DuplicateDetected",
+            Self::PacketForwarded { .. } => "PacketForwarded",
+            Self::NodeStatusChanged { .. } => "NodeStatusChanged",
         }
     }
 }
@@ -85,4 +130,15 @@ pub struct SimulationEventRecord {
     pub event: SimulationEvent,
     pub source_category: DataSource,
     pub recorded_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl SimulationEventRecord {
+    pub fn new(seq_id: u64, source_category: DataSource, event: SimulationEvent) -> Self {
+        Self {
+            seq_id,
+            event,
+            source_category,
+            recorded_at: chrono::Utc::now(),
+        }
+    }
 }

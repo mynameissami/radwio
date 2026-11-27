@@ -14,6 +14,8 @@ lorascope-domain = { workspace = true }
 lorascope-simulation = { workspace = true }
 lorascope-storage = { workspace = true }
 lorascope-analytics = { workspace = true }
+lorascope-hardware = { workspace = true }
+lorascope-import = { workspace = true }
 lorascope-ui = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
@@ -22,3 +24,4 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
+serde_json = { workspace = true }

@@ -2,9 +2,11 @@ pub mod database;
 pub mod migrations;
 pub mod repository;
 
+pub use crate::repository::SavedPowerDataset;
+
 pub mod prelude {
     pub use crate::database::{DatabaseManager, StorageError};
-    pub use crate::repository::ExperimentRepository;
+    pub use crate::repository::{ExperimentRepository, SavedPowerDataset};
 }
 
 #[cfg(test)]
@@ -46,5 +48,57 @@ mod tests {
 
         assert_eq!(loaded_topo.coordinator_id, topo.coordinator_id);
         assert_eq!(loaded_topo.nodes.len(), topo.nodes.len());
+
+        // Packet persistence & reload
+        let cfg = RadioConfiguration::default();
+        let mut p1 = Packet::new(NodeId(2), NodeId(1), 1, "DATA:temp=24.1", &cfg, 100);
+        p1.status = PacketStatus::Delivered;
+        p1.completed_at_ms = Some(140);
+        p1.rssi_dbm = Some(-88.0);
+        p1.snr_db = Some(7.5);
+        repo.save_packets(&exp.id, &[p1.clone()])
+            .expect("Failed to save packets");
+
+        let loaded_packets = repo.load_packets(&exp.id).expect("Failed to load packets");
+        assert_eq!(loaded_packets.len(), 1);
+        assert_eq!(loaded_packets[0].payload_preview, "DATA:temp=24.1");
+
+        // Update experiment notes
+        repo.update_experiment_notes(&exp.id, "Lab bench verified @ AS923")
+            .expect("Notes update should succeed");
+        let refreshed = repo
+            .get_experiment(&exp.id)
+            .expect("Query succeeds")
+            .expect("Experiment exists");
+        assert_eq!(refreshed.notes, "Lab bench verified @ AS923");
+
+        // PPK2 Power Dataset CRUD
+        let ds_id = uuid::Uuid::new_v4();
+        let pds = SavedPowerDataset {
+            id: ds_id,
+            experiment_id: Some(exp.id),
+            name: "tx_burst.csv".to_string(),
+            device_name: "Wio-E5 Mini".to_string(),
+            supply_voltage_v: 3.3,
+            notes: "SF10 14dBm TX burst".to_string(),
+            sample_count: 2,
+            average_current_ma: 15.0,
+            max_current_ma: 28.0,
+            min_current_ma: 2.0,
+            duration_sec: 1.5,
+            total_charge_mah: 0.0062,
+            samples_json: "[{\"timestamp_sec\":0.0,\"current_ma\":2.0}]".to_string(),
+            saved_at: chrono::Utc::now(),
+        };
+        repo.save_power_dataset(&pds)
+            .expect("Save power dataset must succeed");
+        let list = repo
+            .list_power_datasets()
+            .expect("List power datasets must succeed");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "tx_burst.csv");
+        repo.delete_power_dataset(&ds_id)
+            .expect("Delete power dataset must succeed");
+        assert!(repo.list_power_datasets().unwrap().is_empty());
     }
 }

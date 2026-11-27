@@ -1,10 +1,24 @@
+use crate::icons::Icons;
 use crate::theme::Theme;
+use crate::widgets::{primary_button, secondary_button};
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
+use lorascope_hardware::{SerialPortInfo, WioE5DeviceInfo};
 
 pub struct DeviceStatusWidget;
 
 impl DeviceStatusWidget {
-    pub fn show(ui: &mut Ui, is_connected: &mut bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        ui: &mut Ui,
+        is_connected: bool,
+        selected_port: &mut String,
+        discovered_ports: &[SerialPortInfo],
+        device_info: &WioE5DeviceInfo,
+        hardware_error: Option<&str>,
+        on_connect_toggle: &mut bool,
+        on_refresh_ports: &mut bool,
+        on_query_info: &mut bool,
+    ) {
         let p = Theme::p();
 
         Frame::new()
@@ -13,7 +27,10 @@ impl DeviceStatusWidget {
             .corner_radius(10)
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
+                ui.set_min_height(210.0);
                 ui.horizontal(|ui| {
+                    Icons::show_icon_box(ui, "plug", 15.0, p.text_primary, Color32::TRANSPARENT, 0);
+                    ui.add_space(4.0);
                     ui.label(
                         RichText::new("Device Status")
                             .size(14.0)
@@ -21,108 +38,177 @@ impl DeviceStatusWidget {
                             .color(p.text_primary),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("✕").size(12.0).color(p.text_disabled));
+                        if secondary_button(ui, RichText::new("Scan").size(10.5))
+                            .on_hover_text("Scan OS serial ports")
+                            .clicked()
+                        {
+                            *on_refresh_ports = true;
+                        }
                     });
                 });
 
-                ui.add_space(8.0);
+                ui.add_space(6.0);
 
-                // Device Title with green checkmark
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("✔").size(12.0).color(p.accent_green));
+                    let dot_col = if is_connected { p.ok } else { p.text_disabled };
+                    Icons::status_dot(ui, dot_col);
                     ui.label(
-                        RichText::new("Wio-E5 Development Kit")
-                            .size(13.0)
-                            .strong()
-                            .color(p.text_primary),
+                        RichText::new(if is_connected {
+                            "Wio-E5 Development Kit"
+                        } else {
+                            "No Hardware Connected"
+                        })
+                        .size(12.5)
+                        .strong()
+                        .color(p.text_primary),
                     );
                 });
 
                 ui.add_space(4.0);
 
-                // Connected status pill
-                let (badge_text, badge_col, badge_bg) = if *is_connected {
-                    ("Connected", p.accent_green, Color32::from_rgb(16, 44, 30))
-                } else {
-                    (
-                        "Disconnected",
-                        p.text_secondary,
-                        Color32::from_rgb(26, 32, 44),
-                    )
-                };
+                ui.horizontal(|ui| {
+                    let (badge_text, badge_col, badge_bg) = if is_connected {
+                        ("Connected", p.ok, Color32::from_rgb(10, 32, 20))
+                    } else {
+                        ("Disconnected", p.text_secondary, p.bg_raised)
+                    };
 
-                Frame::new()
-                    .fill(badge_bg)
-                    .stroke(Stroke::new(1.0, badge_col))
-                    .corner_radius(4)
-                    .inner_margin(Margin::symmetric(8, 2))
-                    .show(ui, |ui| {
+                    Frame::new()
+                        .fill(badge_bg)
+                        .stroke(Stroke::new(1.0, badge_col))
+                        .corner_radius(4)
+                        .inner_margin(Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(badge_text)
+                                    .size(10.5)
+                                    .strong()
+                                    .color(badge_col),
+                            );
+                        });
+
+                    if !is_connected {
                         ui.label(
-                            RichText::new(badge_text)
+                            RichText::new(format!("{} ports", discovered_ports.len()))
                                 .size(10.5)
-                                .strong()
-                                .color(badge_col),
+                                .color(p.text_disabled),
                         );
+                    }
+                });
+
+                ui.add_space(6.0);
+
+                if !is_connected {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Port").size(11.0).color(p.text_secondary));
+                        if discovered_ports.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(selected_port)
+                                    .hint_text("/dev/ttyACM0")
+                                    .desired_width(ui.available_width() - 8.0),
+                            );
+                        } else {
+                            egui::ComboBox::from_id_salt("dash_hw_port_cb")
+                                .width(ui.available_width() - 8.0)
+                                .selected_text(selected_port.as_str())
+                                .show_ui(ui, |ui| {
+                                    for sp in discovered_ports {
+                                        ui.selectable_value(
+                                            selected_port,
+                                            sp.path.clone(),
+                                            &sp.description,
+                                        );
+                                    }
+                                });
+                        }
                     });
+                    ui.add_space(4.0);
+                }
 
-                ui.add_space(8.0);
-
-                // Specs Key-Value Grid
                 egui::Grid::new("device_specs_grid")
                     .num_columns(2)
-                    .spacing([24.0, 4.0])
+                    .spacing([18.0, 3.0])
                     .show(ui, |ui| {
+                        ui.label(RichText::new("Port").size(11.0).color(p.text_secondary));
+                        ui.label(
+                            RichText::new(if is_connected {
+                                device_info
+                                    .port
+                                    .as_deref()
+                                    .unwrap_or(selected_port.as_str())
+                            } else {
+                                "—"
+                            })
+                            .size(11.0)
+                            .family(egui::FontFamily::Monospace)
+                            .color(p.text_primary),
+                        );
+                        ui.end_row();
+
                         ui.label(RichText::new("Firmware").size(11.0).color(p.text_secondary));
-                        ui.label(RichText::new("4.0.11").size(11.0).color(p.text_primary));
+                        ui.label(
+                            RichText::new(device_info.firmware.as_deref().unwrap_or("—"))
+                                .size(11.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(p.text_primary),
+                        );
                         ui.end_row();
 
-                        ui.label(RichText::new("Mode").size(11.0).color(p.text_secondary));
-                        ui.label(RichText::new("LWABP").size(11.0).color(p.text_primary));
-                        ui.end_row();
-
-                        ui.label(RichText::new("Region").size(11.0).color(p.text_secondary));
-                        ui.label(RichText::new("EU868").size(11.0).color(p.text_primary));
+                        ui.label(RichText::new("DevAddr").size(11.0).color(p.text_secondary));
+                        ui.label(
+                            RichText::new(device_info.dev_addr.as_deref().unwrap_or("—"))
+                                .size(11.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(p.text_primary),
+                        );
                         ui.end_row();
 
                         ui.label(
-                            RichText::new("Data Rate")
+                            RichText::new("Mode / DR")
                                 .size(11.0)
                                 .color(p.text_secondary),
                         );
+                        let mode_dr = match (&device_info.mode, &device_info.data_rate) {
+                            (Some(m), Some(d)) => format!("{} / {}", m, d),
+                            (Some(m), None) => m.clone(),
+                            (None, Some(d)) => d.clone(),
+                            (None, None) => "—".to_string(),
+                        };
                         ui.label(
-                            RichText::new("DR0 (SF12/BW125)")
+                            RichText::new(mode_dr)
                                 .size(11.0)
+                                .family(egui::FontFamily::Monospace)
                                 .color(p.text_primary),
                         );
                         ui.end_row();
                     });
 
-                ui.add_space(10.0);
+                if let Some(err) = hardware_error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(err).size(10.0).color(p.err));
+                }
 
-                // Disconnect / Connect button
-                let btn_text = if *is_connected {
-                    "Disconnect"
-                } else {
-                    "Connect Device"
-                };
-                let btn_f = Frame::new()
-                    .fill(p.bg_raised)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(6)
-                    .inner_margin(Margin::symmetric(14, 5))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width() - 8.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label(RichText::new(btn_text).size(11.5).color(p.text_secondary));
-                        });
+                ui.add_space(8.0);
+
+                ui.horizontal(|ui| {
+                    let can_connect = is_connected || !selected_port.trim().is_empty();
+                    ui.add_enabled_ui(can_connect, |ui| {
+                        let resp = if is_connected {
+                            secondary_button(ui, "Disconnect")
+                        } else {
+                            primary_button(ui, "Connect Hardware")
+                        };
+                        if resp.clicked() {
+                            *on_connect_toggle = true;
+                        }
                     });
 
-                if ui
-                    .interact(btn_f.response.rect, btn_f.response.id, egui::Sense::click())
-                    .clicked()
-                {
-                    *is_connected = !*is_connected;
-                }
+                    ui.add_enabled_ui(is_connected, |ui| {
+                        if secondary_button(ui, "Query Info").clicked() {
+                            *on_query_info = true;
+                        }
+                    });
+                });
             });
     }
 }

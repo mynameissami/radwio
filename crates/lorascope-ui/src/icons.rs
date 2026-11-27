@@ -419,24 +419,28 @@ impl Icons {
         }
     }
 
-    /// Hardware chip icon for Hardware section.
+    /// Hardware chip icon for Simulation / Hardware MCU sections.
     pub fn draw_chip(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
-        let half = size * 0.5;
-        let stroke = Stroke::new(1.4, color);
+        let stroke = Stroke::new((size * 0.1).max(1.2), color);
 
-        // Central chip body
-        let chip_rect = Rect::from_center_size(center, Vec2::new(half * 1.1, half * 1.1));
-        painter.rect_stroke(chip_rect, 2.0, stroke, egui::StrokeKind::Outside);
-        painter.rect_filled(
-            chip_rect.shrink(2.0),
-            1.0,
-            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 50),
-        );
+        // Central chip body sized to leave crisp space for pins
+        let body_sz = (size * 0.56).max(6.0);
+        let chip_rect = Rect::from_center_size(center, Vec2::splat(body_sz));
+        painter.rect_stroke(chip_rect, 1.5, stroke, egui::StrokeKind::Outside);
+        let inner_inset = (body_sz * 0.28).max(1.5);
+        if chip_rect.width() > inner_inset * 2.5 {
+            painter.rect_filled(
+                chip_rect.shrink(inner_inset),
+                1.0,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 140),
+            );
+        }
 
         // Pins (2 on each side)
-        let pin_len = half * 0.25;
-        let pin_stroke = Stroke::new(1.3, color);
-        for &offset in &[-half * 0.25, half * 0.25] {
+        let pin_len = (size * 0.18).max(2.0);
+        let pin_stroke = Stroke::new((size * 0.09).max(1.1), color);
+        let pin_off = body_sz * 0.26;
+        for &offset in &[-pin_off, pin_off] {
             // Left & Right
             painter.line_segment(
                 [
@@ -468,6 +472,257 @@ impl Icons {
                 pin_stroke,
             );
         }
+    }
+
+    /// Hardware connector plug icon for physical device mode & actions.
+    pub fn draw_plug(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.5;
+        let stroke = Stroke::new((size * 0.11).max(1.3), color);
+        let prong_off = (half * 0.34).max(2.0);
+
+        // Two vertical prongs at top
+        painter.line_segment(
+            [
+                Pos2::new(center.x - prong_off, center.y - half * 0.78),
+                Pos2::new(center.x - prong_off, center.y - half * 0.25),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x + prong_off, center.y - half * 0.78),
+                Pos2::new(center.x + prong_off, center.y - half * 0.25),
+            ],
+            stroke,
+        );
+
+        // Plug shoulder & body
+        let body = Rect::from_min_max(
+            Pos2::new(center.x - half * 0.62, center.y - half * 0.25),
+            Pos2::new(center.x + half * 0.62, center.y + half * 0.38),
+        );
+        painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Outside);
+        painter.rect_filled(
+            body,
+            2.0,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 65),
+        );
+
+        // Cable stem
+        painter.line_segment(
+            [
+                Pos2::new(center.x, body.bottom()),
+                Pos2::new(center.x, center.y + half * 0.85),
+            ],
+            stroke,
+        );
+    }
+
+    /// Play triangle icon.
+    pub fn draw_play(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.42;
+        let points = vec![
+            Pos2::new(center.x - half * 0.65, center.y - half),
+            Pos2::new(center.x - half * 0.65, center.y + half),
+            Pos2::new(center.x + half * 0.9, center.y),
+        ];
+        painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+    }
+
+    /// Pause two vertical bars icon.
+    pub fn draw_pause(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.4;
+        let bar_w = (size * 0.18).max(2.0);
+        let gap = (size * 0.16).max(2.0);
+        let left_bar = Rect::from_min_max(
+            Pos2::new(center.x - gap * 0.5 - bar_w, center.y - half),
+            Pos2::new(center.x - gap * 0.5, center.y + half),
+        );
+        let right_bar = Rect::from_min_max(
+            Pos2::new(center.x + gap * 0.5, center.y - half),
+            Pos2::new(center.x + gap * 0.5 + bar_w, center.y + half),
+        );
+        painter.rect_filled(left_bar, 1.0, color);
+        painter.rect_filled(right_bar, 1.0, color);
+    }
+
+    /// Stop solid square icon.
+    pub fn draw_stop(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let sq = Rect::from_center_size(center, Vec2::splat(size * 0.68));
+        painter.rect_filled(sq, 2.0, color);
+    }
+
+    /// Reload / Reset circular arrow icon.
+    pub fn draw_reload(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let r = size * 0.36;
+        let stroke = Stroke::new((size * 0.11).max(1.4), color);
+        let segments = 18;
+        // Draw ~280 degree arc
+        let start_angle = -0.3_f32;
+        let sweep = std::f32::consts::PI * 1.55;
+        let mut prev = Pos2::new(
+            center.x + r * start_angle.cos(),
+            center.y + r * start_angle.sin(),
+        );
+        for i in 1..=segments {
+            let a = start_angle + (i as f32 / segments as f32) * sweep;
+            let next = Pos2::new(center.x + r * a.cos(), center.y + r * a.sin());
+            painter.line_segment([prev, next], stroke);
+            prev = next;
+        }
+        // Arrowhead at arc start
+        let tip = Pos2::new(
+            center.x + r * start_angle.cos(),
+            center.y + r * start_angle.sin(),
+        );
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(tip.x + 2.0, tip.y + 1.5),
+                Pos2::new(tip.x - 3.5, tip.y - 3.0),
+                Pos2::new(tip.x + 2.5, tip.y - 3.5),
+            ],
+            color,
+            Stroke::NONE,
+        ));
+    }
+
+    /// Plus / Add crosshair icon.
+    pub fn draw_plus(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.38;
+        let stroke = Stroke::new((size * 0.12).max(1.6), color);
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half, center.y),
+                Pos2::new(center.x + half, center.y),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x, center.y - half),
+                Pos2::new(center.x, center.y + half),
+            ],
+            stroke,
+        );
+    }
+
+    /// Download / Export icon.
+    pub fn draw_download(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.42;
+        let stroke = Stroke::new((size * 0.11).max(1.4), color);
+        // Vertical shaft
+        painter.line_segment(
+            [
+                Pos2::new(center.x, center.y - half),
+                Pos2::new(center.x, center.y + half * 0.35),
+            ],
+            stroke,
+        );
+        // Arrow head
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half * 0.55, center.y - half * 0.05),
+                Pos2::new(center.x, center.y + half * 0.42),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x + half * 0.55, center.y - half * 0.05),
+                Pos2::new(center.x, center.y + half * 0.42),
+            ],
+            stroke,
+        );
+        // Tray base
+        let tray_y = center.y + half * 0.8;
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half * 0.85, tray_y - half * 0.25),
+                Pos2::new(center.x - half * 0.85, tray_y),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half * 0.85, tray_y),
+                Pos2::new(center.x + half * 0.85, tray_y),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x + half * 0.85, tray_y),
+                Pos2::new(center.x + half * 0.85, tray_y - half * 0.25),
+            ],
+            stroke,
+        );
+    }
+
+    /// Expand corner brackets icon.
+    pub fn draw_expand(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.4;
+        let arm = half * 0.55;
+        let stroke = Stroke::new(1.3, color);
+        // Top-left
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half, center.y - half + arm),
+                Pos2::new(center.x - half, center.y - half),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half, center.y - half),
+                Pos2::new(center.x - half + arm, center.y - half),
+            ],
+            stroke,
+        );
+        // Top-right
+        painter.line_segment(
+            [
+                Pos2::new(center.x + half - arm, center.y - half),
+                Pos2::new(center.x + half, center.y - half),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x + half, center.y - half),
+                Pos2::new(center.x + half, center.y - half + arm),
+            ],
+            stroke,
+        );
+        // Bottom-left
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half, center.y + half - arm),
+                Pos2::new(center.x - half, center.y + half),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half, center.y + half),
+                Pos2::new(center.x - half + arm, center.y + half),
+            ],
+            stroke,
+        );
+        // Bottom-right
+        painter.line_segment(
+            [
+                Pos2::new(center.x + half - arm, center.y + half),
+                Pos2::new(center.x + half, center.y + half),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                Pos2::new(center.x + half, center.y + half),
+                Pos2::new(center.x + half, center.y + half - arm),
+            ],
+            stroke,
+        );
     }
 
     /// Science flask icon for Experiments.
@@ -593,7 +848,11 @@ impl Icons {
         }
 
         let c = rect.center();
-        let icon_sz = size * 0.55;
+        let icon_sz = if bg_color == Color32::TRANSPARENT {
+            size * 0.90
+        } else {
+            size * 0.60
+        };
 
         match icon_type {
             "antenna" => Self::draw_antenna(painter, c, icon_sz, fg_color),
@@ -609,10 +868,18 @@ impl Icons {
             "home" => Self::draw_home(painter, c, icon_sz, fg_color),
             "signal" => Self::draw_signal_bars(painter, c, icon_sz, fg_color),
             "chip" => Self::draw_chip(painter, c, icon_sz, fg_color),
+            "plug" => Self::draw_plug(painter, c, icon_sz, fg_color),
             "flask" => Self::draw_flask(painter, c, icon_sz, fg_color),
             "bolt" => Self::draw_bolt(painter, c, icon_sz, fg_color),
             "doc" => Self::draw_document(painter, c, icon_sz, fg_color),
             "gear" => Self::draw_gear(painter, c, icon_sz, fg_color),
+            "play" => Self::draw_play(painter, c, icon_sz, fg_color),
+            "pause" => Self::draw_pause(painter, c, icon_sz, fg_color),
+            "stop" => Self::draw_stop(painter, c, icon_sz, fg_color),
+            "reload" => Self::draw_reload(painter, c, icon_sz, fg_color),
+            "plus" => Self::draw_plus(painter, c, icon_sz, fg_color),
+            "download" => Self::draw_download(painter, c, icon_sz, fg_color),
+            "expand" => Self::draw_expand(painter, c, icon_sz, fg_color),
             _ => {
                 painter.circle_filled(c, icon_sz * 0.35, fg_color);
             }

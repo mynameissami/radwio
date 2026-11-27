@@ -41,28 +41,30 @@ pub struct Palette {
 impl Palette {
     pub const fn default_cyber_dark() -> Self {
         Self {
-            bg_base: Color32::from_rgb(9, 12, 21),         // #090C15
-            bg_panel: Color32::from_rgb(12, 16, 28),       // #0C101C
-            bg_raised: Color32::from_rgb(16, 22, 38),      // #101626
-            bg_card: Color32::from_rgb(14, 19, 34),        // #0E1322
-            bg_card_header: Color32::from_rgb(18, 25, 44), // #12192C
-            bg_hover: Color32::from_rgb(24, 34, 60),       // #18223C
-            bg_selected: Color32::from_rgb(26, 68, 120),   // #1A4478
+            // Pure OLED / Obsidian Dark Black surfaces
+            bg_base: Color32::from_rgb(5, 5, 7),      // #050507
+            bg_panel: Color32::from_rgb(9, 10, 12),   // #090A0C
+            bg_raised: Color32::from_rgb(18, 20, 24), // #121418
+            bg_card: Color32::from_rgb(12, 13, 16),   // #0C0D10
+            bg_card_header: Color32::from_rgb(19, 21, 26), // #13151A
+            bg_hover: Color32::from_rgb(28, 31, 38),  // #1C1F26
+            bg_selected: Color32::from_rgb(34, 38, 46), // #22262E
 
-            border: Color32::from_rgb(28, 38, 64), // #1C2640
-            border_subtle: Color32::from_rgb(20, 28, 48), // #141C30
-            border_bright: Color32::from_rgb(42, 58, 96), // #2A3A60
-            border_glow: Color32::from_rgb(0, 180, 240), // Cyan glow stroke
+            border: Color32::from_rgb(34, 37, 45), // #22252D
+            border_subtle: Color32::from_rgb(22, 24, 30), // #16181E
+            border_bright: Color32::from_rgb(70, 76, 90), // #464C5A
+            border_glow: Color32::from_rgb(215, 220, 230), // Monochrome crisp border
 
-            text_primary: Color32::from_rgb(248, 250, 252),
-            text_secondary: Color32::from_rgb(148, 163, 184),
-            text_disabled: Color32::from_rgb(71, 85, 105),
+            text_primary: Color32::from_rgb(242, 244, 248),
+            text_secondary: Color32::from_rgb(156, 163, 175),
+            text_disabled: Color32::from_rgb(82, 88, 102),
 
-            accent: Color32::from_rgb(0, 229, 255), // Cyan
-            accent_blue: Color32::from_rgb(30, 115, 255), // Electric blue
-            accent_green: Color32::from_rgb(0, 230, 118), // Emerald green
-            accent_orange: Color32::from_rgb(255, 145, 0), // Amber / orange
-            accent_purple: Color32::from_rgb(179, 136, 255), // Purple
+            // Preserved vibrant colors exclusively for charts/graphs and semantic status
+            accent: Color32::from_rgb(0, 229, 255),
+            accent_blue: Color32::from_rgb(59, 130, 246),
+            accent_green: Color32::from_rgb(0, 230, 118),
+            accent_orange: Color32::from_rgb(255, 145, 0),
+            accent_purple: Color32::from_rgb(179, 136, 255),
             accent_red: Color32::from_rgb(255, 82, 82),
 
             ok: Color32::from_rgb(0, 230, 118),
@@ -158,22 +160,22 @@ impl Theme {
         palette().text_disabled
     }
 
-    // Legacy compat constants
-    pub const BG_VOID: Color32 = Color32::from_rgb(9, 12, 21);
-    pub const BG_PANEL: Color32 = Color32::from_rgb(12, 16, 28);
-    pub const BG_CARD: Color32 = Color32::from_rgb(14, 19, 34);
-    pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(24, 34, 60);
+    // Legacy compat constants aligned to OLED Dark Black
+    pub const BG_VOID: Color32 = Color32::from_rgb(5, 5, 7);
+    pub const BG_PANEL: Color32 = Color32::from_rgb(9, 10, 12);
+    pub const BG_CARD: Color32 = Color32::from_rgb(12, 13, 16);
+    pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(28, 31, 38);
     pub const ACCENT_CYAN: Color32 = Color32::from_rgb(0, 229, 255);
-    pub const ACCENT_BLUE: Color32 = Color32::from_rgb(30, 115, 255);
+    pub const ACCENT_BLUE: Color32 = Color32::from_rgb(59, 130, 246);
     pub const ACCENT_GREEN: Color32 = Color32::from_rgb(0, 230, 118);
     pub const ACCENT_AMBER: Color32 = Color32::from_rgb(255, 145, 0);
     pub const ACCENT_RED: Color32 = Color32::from_rgb(255, 82, 82);
     pub const ACCENT_PURPLE: Color32 = Color32::from_rgb(179, 136, 255);
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(248, 250, 252);
-    pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(148, 163, 184);
-    pub const TEXT_MUTED: Color32 = Color32::from_rgb(71, 85, 105);
-    pub const BORDER_COLOR: Color32 = Color32::from_rgb(28, 38, 64);
-    pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(20, 28, 48);
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(242, 244, 248);
+    pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 163, 175);
+    pub const TEXT_MUTED: Color32 = Color32::from_rgb(82, 88, 102);
+    pub const BORDER_COLOR: Color32 = Color32::from_rgb(34, 37, 45);
+    pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(22, 24, 30);
 
     pub fn setup_fonts(ctx: &egui::Context) {
         let mut fonts = egui::FontDefinitions::default();
@@ -260,8 +262,8 @@ impl Theme {
         v.widgets.noninteractive.corner_radius = r8;
 
         // inactive: buttons at rest
-        v.widgets.inactive.bg_fill = p.bg_card;
-        v.widgets.inactive.weak_bg_fill = p.bg_card;
+        v.widgets.inactive.bg_fill = p.bg_raised;
+        v.widgets.inactive.weak_bg_fill = p.bg_raised;
         v.widgets.inactive.bg_stroke = Stroke::new(1.0, p.border);
         v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text_primary);
         v.widgets.inactive.corner_radius = r8;
@@ -269,29 +271,29 @@ impl Theme {
         // hovered
         v.widgets.hovered.bg_fill = p.bg_hover;
         v.widgets.hovered.weak_bg_fill = p.bg_hover;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.accent_blue);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.border_bright);
         v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
         v.widgets.hovered.corner_radius = r8;
 
         // active
         v.widgets.active.bg_fill = p.bg_selected;
         v.widgets.active.weak_bg_fill = p.bg_selected;
-        v.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
+        v.widgets.active.bg_stroke = Stroke::new(1.0, p.text_primary);
         v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
         v.widgets.active.corner_radius = r8;
 
         // open
         v.widgets.open.bg_fill = p.bg_hover;
         v.widgets.open.weak_bg_fill = p.bg_hover;
-        v.widgets.open.bg_stroke = Stroke::new(1.0, p.accent_blue);
+        v.widgets.open.bg_stroke = Stroke::new(1.0, p.border_bright);
         v.widgets.open.fg_stroke = Stroke::new(1.0, p.text_primary);
         v.widgets.open.corner_radius = r8;
 
         // selection
         v.selection.bg_fill = p.bg_selected;
-        v.selection.stroke = Stroke::new(1.0, p.accent);
+        v.selection.stroke = Stroke::new(1.0, p.border_bright);
 
-        v.hyperlink_color = p.accent;
+        v.hyperlink_color = p.text_primary;
         v.slider_trailing_fill = true;
 
         style.visuals = v;

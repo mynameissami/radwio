@@ -1,21 +1,67 @@
 use crate::theme::Theme;
+use crate::widgets::{status_pill, Status};
 use egui::{RichText, ScrollArea, Ui};
+use lorascope_domain::wire::WireFrame;
 
 pub struct HexViewer;
 
 impl HexViewer {
-    /// Renders a professional dual-column hexadecimal and ASCII memory inspector.
+    /// Renders decoded WireFrame metadata (if valid) followed by a dual-column hex + ASCII dump.
     pub fn show(ui: &mut Ui, bytes: &[u8]) {
+        let p = Theme::p();
         if bytes.is_empty() {
-            ui.label(RichText::new("No payload data").color(Theme::TEXT_MUTED));
+            ui.label(RichText::new("No payload data").color(p.text_disabled));
             return;
+        }
+
+        if let Ok(frame) = WireFrame::decode(bytes) {
+            egui::Frame::new()
+                .fill(p.bg_raised)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        status_pill(ui, "WireFrame v1 · CRC OK", Status::Ok);
+                        let mut flags = Vec::new();
+                        if frame.flags.ack_requested {
+                            flags.push("ACK_REQ");
+                        }
+                        if frame.flags.is_ack {
+                            flags.push("ACK");
+                        }
+                        if frame.flags.is_forwarded {
+                            flags.push("FWD");
+                        }
+                        let flag_str = if flags.is_empty() {
+                            "DATA".to_string()
+                        } else {
+                            flags.join("|")
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "Node {:02} -> Node {:02} | Seq #{} | Hop {} | Flags: {} | Payload {}B",
+                                frame.src_id,
+                                frame.dst_id,
+                                frame.seq,
+                                frame.hop_count,
+                                flag_str,
+                                frame.payload.len()
+                            ))
+                            .family(egui::FontFamily::Monospace)
+                            .size(11.0)
+                            .color(p.text_secondary),
+                        );
+                    });
+                });
+            ui.add_space(4.0);
         }
 
         ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
             egui::Frame::new()
-                .fill(Theme::BG_VOID)
-                .stroke(egui::Stroke::new(1.0, Theme::BORDER_COLOR))
-                .corner_radius(0)
+                .fill(p.bg_base)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(4.0)
                 .inner_margin(8)
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
@@ -37,7 +83,6 @@ impl HexViewer {
                                 }
                             }
 
-                            // Pad hex part if chunk has fewer than 16 bytes
                             if chunk.len() < 16 {
                                 let missing = 16 - chunk.len();
                                 for i in 0..missing {
@@ -49,30 +94,25 @@ impl HexViewer {
                             }
 
                             ui.horizontal(|ui| {
-                                // Offset
                                 ui.label(
                                     RichText::new(format!("{:04X}", offset))
                                         .family(egui::FontFamily::Monospace)
                                         .size(10.5)
-                                        .color(Theme::TEXT_MUTED),
+                                        .color(p.text_disabled),
                                 );
-                                ui.label(RichText::new("│").color(Theme::BORDER_COLOR));
-
-                                // Hex Dump
+                                ui.label(RichText::new("|").color(p.border));
                                 ui.label(
                                     RichText::new(hex_part)
                                         .family(egui::FontFamily::Monospace)
                                         .size(10.5)
-                                        .color(Theme::ACCENT_CYAN),
+                                        .color(p.accent),
                                 );
-                                ui.label(RichText::new("│").color(Theme::BORDER_COLOR));
-
-                                // ASCII string preview
+                                ui.label(RichText::new("|").color(p.border));
                                 ui.label(
                                     RichText::new(ascii_part)
                                         .family(egui::FontFamily::Monospace)
                                         .size(10.5)
-                                        .color(Theme::TEXT_PRIMARY),
+                                        .color(p.text_primary),
                                 );
                             });
                         }

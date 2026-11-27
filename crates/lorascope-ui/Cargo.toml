@@ -10,6 +10,8 @@ lorascope-domain = { workspace = true }
 lorascope-simulation = { workspace = true }
 lorascope-storage = { workspace = true }
 lorascope-analytics = { workspace = true }
+lorascope-hardware = { workspace = true }
+lorascope-import = { workspace = true }
 egui = { workspace = true }
 egui_extras = { workspace = true }
 chrono = { workspace = true }

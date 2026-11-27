@@ -250,6 +250,14 @@ impl BottomPanel {
                         SimulationEvent::PacketReceived { .. } => ("PacketReceived", Status::Ok),
                         SimulationEvent::PacketLost { .. } => ("PacketLost", Status::Err),
                         SimulationEvent::CollisionDetected { .. } => ("Collision", Status::Err),
+                        SimulationEvent::AckScheduled { .. } => ("AckScheduled", Status::Accent),
+                        SimulationEvent::AckReceived { .. } => ("AckReceived", Status::Ok),
+                        SimulationEvent::TimeoutTriggered { .. } => ("Timeout", Status::Warn),
+                        SimulationEvent::RetransmissionScheduled { .. } => {
+                            ("RetryScheduled", Status::Warn)
+                        }
+                        SimulationEvent::DuplicateDetected { .. } => ("Duplicate", Status::Neutral),
+                        SimulationEvent::PacketForwarded { .. } => ("Forwarded", Status::Accent),
                         SimulationEvent::NodeStatusChanged { .. } => {
                             ("NodeStatusChanged", Status::Warn)
                         }

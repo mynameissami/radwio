@@ -15,7 +15,8 @@ impl TopologyView {
         selected_node_id: &mut Option<NodeId>,
         active_transmissions: &HashMap<PacketId, Packet>,
         virtual_time_ms: u64,
-    ) {
+    ) -> bool {
+        let mut topology_changed = false;
         let p = Theme::p();
         ui.vertical(|ui| {
             // Page header
@@ -44,8 +45,24 @@ impl TopologyView {
                         let count = topology.nodes.len();
                         let angle = (count as f32 * 65.0).to_radians();
                         let pos = (380.0 + 175.0 * angle.cos(), 260.0 + 175.0 * angle.sin());
-                        let node = Node::new_end_node(next_id, format!("Node-{}", next_id), pos);
+                        let node = Node::new_end_node(next_id, format!("Node-{:02}", next_id), pos);
                         let _ = topology.add_node(node);
+                        topology_changed = true;
+                    }
+                    if crate::widgets::secondary_button(ui, "Add Relay").clicked() {
+                        let next_id = (topology.nodes.keys().map(|k| k.0).max().unwrap_or(1)) + 1;
+                        let count = topology.nodes.len();
+                        let angle = (count as f32 * 50.0).to_radians();
+                        let pos = (350.0 + 115.0 * angle.cos(), 250.0 + 115.0 * angle.sin());
+                        topology.is_mesh = true;
+                        let node = Node::new_relay(next_id, format!("Relay-{:02}", next_id), pos);
+                        let _ = topology.add_node(node);
+                        topology_changed = true;
+                    }
+                    if topology.is_mesh {
+                        status_pill(ui, "Mesh Routing", Status::Accent);
+                    } else {
+                        status_pill(ui, "Star Topology", Status::Neutral);
                     }
                 });
             });
@@ -115,31 +132,47 @@ impl TopologyView {
                 Stroke::new(1.0, p.border),
             );
 
-            // Node dragging
+            // Node dragging (live mesh link rebuild in Mesh mode)
             if response.dragged() {
                 if let Some(sel_id) = *selected_node_id {
                     if let Some(node) = topology.get_node_mut(sel_id) {
                         let d = response.drag_delta();
                         node.position.0 += d.x;
                         node.position.1 += d.y;
+                        if d.length_sq() > 0.0 {
+                            if topology.is_mesh {
+                                topology.rebuild_links();
+                            }
+                            topology_changed = true;
+                        }
                     }
                 }
             }
 
-            // Links + in-flight pulses
+            // Links + in-flight pulses (point-to-point across both Star and Mesh edges)
             for link in &topology.links {
-                if let Some(src_node) = topology.get_node(link.source) {
+                if let (Some(src_node), Some(dst_node)) = (
+                    topology.get_node(link.source),
+                    topology.get_node(link.destination),
+                ) {
                     let src_pos = Pos2::new(
                         coord_origin.x + src_node.position.0,
                         coord_origin.y + src_node.position.1,
                     );
+                    let dst_pos = Pos2::new(
+                        coord_origin.x + dst_node.position.0,
+                        coord_origin.y + dst_node.position.1,
+                    );
 
-                    let link_color = if link.active {
-                        Color32::from_rgb(42, 62, 90)
+                    let both_active = link.active
+                        && src_node.status == NodeStatus::Active
+                        && dst_node.status == NodeStatus::Active;
+                    let link_color = if both_active {
+                        p.border_bright
                     } else {
-                        Color32::from_rgb(28, 36, 48)
+                        p.border_subtle
                     };
-                    painter.line_segment([src_pos, coord_pos], Stroke::new(1.5, link_color));
+                    painter.line_segment([src_pos, dst_pos], Stroke::new(1.3, link_color));
 
                     for pkt in active_transmissions.values() {
                         if pkt.header.source_id == link.source
@@ -151,15 +184,12 @@ impl TopologyView {
                                 let t = (elapsed / airtime).clamp(0.0, 1.0);
 
                                 let pulse = Pos2::new(
-                                    src_pos.x + (coord_pos.x - src_pos.x) * t,
-                                    src_pos.y + (coord_pos.y - src_pos.y) * t,
+                                    src_pos.x + (dst_pos.x - src_pos.x) * t,
+                                    src_pos.y + (dst_pos.y - src_pos.y) * t,
                                 );
 
-                                // Accent trail line
                                 painter.line_segment([src_pos, pulse], Stroke::new(2.0, p.accent));
-                                // Filled dot
                                 painter.circle_filled(pulse, 5.0, p.accent);
-                                // Label
                                 painter.text(
                                     Pos2::new(pulse.x, pulse.y - 10.0),
                                     egui::Align2::CENTER_BOTTOM,
@@ -203,13 +233,11 @@ impl TopologyView {
 
                 // Node fill + border
                 let (fill, border) = match node.status {
-                    NodeStatus::Active => {
-                        if node.is_gateway() {
-                            (Color32::from_rgb(10, 36, 50), p.accent)
-                        } else {
-                            (p.bg_raised, p.ok)
-                        }
-                    }
+                    NodeStatus::Active => match node.role {
+                        NodeRole::Gateway => (Color32::from_rgb(10, 36, 50), p.accent),
+                        NodeRole::Relay => (Color32::from_rgb(18, 28, 42), p.accent_blue),
+                        NodeRole::EndNode => (p.bg_raised, p.ok),
+                    },
                     NodeStatus::Sleeping => (Color32::from_rgb(40, 34, 12), p.warn),
                     NodeStatus::Offline => (p.bg_raised, p.text_disabled),
                 };
@@ -238,7 +266,11 @@ impl TopologyView {
                 }
 
                 // Icon text
-                let icon = if node.is_gateway() { "GW" } else { "EN" };
+                let icon = match node.role {
+                    NodeRole::Gateway => "GW",
+                    NodeRole::Relay => "RL",
+                    NodeRole::EndNode => "EN",
+                };
                 painter.text(
                     node_pos,
                     egui::Align2::CENTER_CENTER,
@@ -313,5 +345,6 @@ impl TopologyView {
                 *selected_node_id = Some(id);
             }
         });
+        topology_changed
     }
 }

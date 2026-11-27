@@ -5,6 +5,7 @@ pub mod node;
 pub mod packet;
 pub mod radio;
 pub mod topology;
+pub mod wire;
 
 pub mod prelude {
     pub use crate::error::DomainError;
@@ -14,4 +15,5 @@ pub mod prelude {
     pub use crate::packet::{Packet, PacketHeader, PacketId, PacketStatus};
     pub use crate::radio::{Bandwidth, CodingRate, RadioConfiguration, SpreadingFactor};
     pub use crate::topology::{NetworkLink, NetworkTopology};
+    pub use crate::wire::{crc16_ccitt, WireFlags, WireFrame};
 }

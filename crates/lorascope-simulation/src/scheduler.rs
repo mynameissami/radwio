@@ -5,8 +5,27 @@ use lorascope_domain::prelude::*;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScheduledAction {
-    NodePeriodicTransmission { node_id: NodeId },
-    CompleteTransmission { packet_id: PacketId },
+    NodePeriodicTransmission {
+        node_id: NodeId,
+    },
+    CompleteTransmission {
+        packet_id: PacketId,
+    },
+    AckTimeout {
+        packet_id: PacketId,
+        attempt: u8,
+    },
+    Retransmit {
+        source_id: NodeId,
+        seq: u32,
+        payload: String,
+        attempt: u8,
+    },
+    ForwardHop {
+        packet_id: PacketId,
+        relay_id: NodeId,
+        next_hop: NodeId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -20,7 +39,6 @@ impl Eq for ScheduledItem {}
 
 impl Ord for ScheduledItem {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Reverse so that smallest execute_at_ms has highest priority in BinaryHeap
         other
             .execute_at_ms
             .cmp(&self.execute_at_ms)

@@ -48,6 +48,9 @@ pub struct Node {
     /// Packet statistics counters
     pub packets_sent: u64,
     pub packets_received: u64,
+    /// Cumulative RF time-on-air consumed (ms)
+    #[serde(default)]
+    pub total_airtime_ms: f64,
 }
 
 impl Node {
@@ -65,6 +68,25 @@ impl Node {
             tx_power_dbm: 14,
             packets_sent: 0,
             packets_received: 0,
+            total_airtime_ms: 0.0,
+        }
+    }
+
+    pub fn new_relay(id: u32, name: impl Into<String>, position: (f32, f32)) -> Self {
+        Self {
+            id: NodeId(id),
+            name: name.into(),
+            role: NodeRole::Relay,
+            status: NodeStatus::Active,
+            radio_config: RadioConfiguration::default(),
+            position,
+            tx_interval_secs: 0.0,
+            tx_jitter_secs: 0.0,
+            packet_loss_rate: 0.02,
+            tx_power_dbm: 14,
+            packets_sent: 0,
+            packets_received: 0,
+            total_airtime_ms: 0.0,
         }
     }
 
@@ -76,12 +98,13 @@ impl Node {
             status: NodeStatus::Active,
             radio_config: RadioConfiguration::default(),
             position,
-            tx_interval_secs: 0.0, // Gateways normally listen or respond
+            tx_interval_secs: 0.0,
             tx_jitter_secs: 0.0,
             packet_loss_rate: 0.0,
             tx_power_dbm: 20,
             packets_sent: 0,
             packets_received: 0,
+            total_airtime_ms: 0.0,
         }
     }
 
