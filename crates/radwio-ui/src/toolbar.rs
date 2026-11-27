@@ -20,6 +20,8 @@ impl TopToolbar {
         clock_str: &str,
         hardware_connected: bool,
         is_simulation_mode: &mut bool,
+        show_left_panel: &mut bool,
+        show_right_panel: &mut bool,
     ) {
         let p = Theme::p();
 
@@ -53,6 +55,25 @@ impl TopToolbar {
             Self::mode_pill(ui, "Hardware", "plug", !*is_simulation_mode, || {
                 *is_simulation_mode = false;
             });
+
+            ui.add_space(12.0);
+
+            // Panel visibility toggles (left sidebar & right inspector)
+            Self::panel_toggle_btn(
+                ui,
+                "sidebar",
+                *show_left_panel,
+                "Toggle Left Navigation Panel",
+                || *show_left_panel = !*show_left_panel,
+            );
+            ui.add_space(4.0);
+            Self::panel_toggle_btn(
+                ui,
+                "panel_right",
+                *show_right_panel,
+                "Toggle Right Inspector Panel",
+                || *show_right_panel = !*show_right_panel,
+            );
 
             // 3. Right side: never nest `with_layout` inside `Frame` inside `right_to_left`
             // (nested `with_layout` expands `Frame` across the entire remaining toolbar width).
@@ -165,6 +186,54 @@ impl TopToolbar {
             fg,
         );
 
+        if resp.clicked() {
+            on_click();
+        }
+    }
+
+    fn panel_toggle_btn(
+        ui: &mut Ui,
+        icon: &str,
+        active: bool,
+        tooltip: &str,
+        on_click: impl FnOnce(),
+    ) {
+        let p = Theme::p();
+        let size = Vec2::new(30.0, 30.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+
+        let (bg, border, fg) = if active {
+            (
+                if resp.hovered() {
+                    p.bg_hover
+                } else {
+                    p.bg_raised
+                },
+                Stroke::new(1.0, p.border_bright),
+                p.text_primary,
+            )
+        } else if resp.hovered() {
+            (
+                p.bg_hover,
+                Stroke::new(1.0, p.border_bright),
+                p.text_secondary,
+            )
+        } else {
+            (p.bg_card, Stroke::new(1.0, p.border), p.text_disabled)
+        };
+
+        let painter = ui.painter();
+        painter.rect_filled(rect, 6.0, bg);
+        painter.rect_stroke(rect, 6.0, border, egui::StrokeKind::Outside);
+
+        match icon {
+            "sidebar" => Icons::draw_sidebar_toggle(painter, rect.center(), 15.0, fg),
+            "panel_right" => Icons::draw_panel_right(painter, rect.center(), 15.0, fg),
+            _ => {}
+        }
+
+        let resp = resp.on_hover_text(tooltip);
         if resp.clicked() {
             on_click();
         }

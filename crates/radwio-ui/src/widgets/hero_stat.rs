@@ -26,18 +26,19 @@ impl HeroStatTile {
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
                         // Monochrome dark-black framed icon tile
                         Frame::new()
                             .fill(p.bg_raised)
                             .stroke(Stroke::new(1.0, p.border))
                             .corner_radius(7)
-                            .inner_margin(Margin::same(6))
+                            .inner_margin(Margin::same(5))
                             .show(ui, |ui| {
                                 Icons::show_icon_box(
                                     ui,
                                     icon,
-                                    18.0,
+                                    16.0,
                                     p.text_primary,
                                     Color32::TRANSPARENT,
                                     0,
@@ -46,32 +47,32 @@ impl HeroStatTile {
                         ui.add_space(4.0);
 
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(label).size(11.0).color(p.text_secondary));
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(value)
-                                        .size(19.0)
-                                        .strong()
-                                        .family(egui::FontFamily::Monospace)
-                                        .color(p.text_primary),
-                                );
-                                ui.add_space(3.0);
-                                let delta_col = match delta_direction {
-                                    Some(true) => {
-                                        Icons::draw_delta_arrow(ui, true, p.accent_green);
-                                        p.accent_green
-                                    }
-                                    Some(false) => {
-                                        Icons::draw_delta_arrow(ui, false, p.accent_purple);
-                                        p.accent_purple
-                                    }
-                                    None => p.text_secondary,
-                                };
-                                if !delta_text.is_empty() {
-                                    ui.label(RichText::new(delta_text).size(10.5).color(delta_col));
-                                }
-                            });
+                            ui.label(RichText::new(label).size(10.5).color(p.text_secondary));
+                            ui.label(
+                                RichText::new(value)
+                                    .size(18.0)
+                                    .strong()
+                                    .family(egui::FontFamily::Monospace)
+                                    .color(p.text_primary),
+                            );
                         });
+                    });
+                    // Delta + subtitle below the value
+                    ui.horizontal(|ui| {
+                        let delta_col = match delta_direction {
+                            Some(true) => {
+                                Icons::draw_delta_arrow(ui, true, p.accent_green);
+                                p.accent_green
+                            }
+                            Some(false) => {
+                                Icons::draw_delta_arrow(ui, false, p.accent_purple);
+                                p.accent_purple
+                            }
+                            None => p.text_secondary,
+                        };
+                        if !delta_text.is_empty() {
+                            ui.label(RichText::new(delta_text).size(10.0).color(delta_col));
+                        }
                     });
 
                     ui.add_space(4.0);

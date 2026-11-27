@@ -586,6 +586,49 @@ impl Icons {
         ));
     }
 
+    /// Minus / Remove horizontal bar icon.
+    pub fn draw_minus(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.38;
+        let stroke = Stroke::new((size * 0.12).max(1.6), color);
+        painter.line_segment(
+            [
+                Pos2::new(center.x - half, center.y),
+                Pos2::new(center.x + half, center.y),
+            ],
+            stroke,
+        );
+    }
+
+    /// Sidebar toggle (hamburger menu) icon.
+    pub fn draw_sidebar_toggle(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.4;
+        let stroke = Stroke::new((size * 0.1).max(1.3), color);
+        for &y_off in &[-0.3_f32, 0.0, 0.3] {
+            let y = center.y + half * y_off * 2.0;
+            painter.line_segment(
+                [Pos2::new(center.x - half, y), Pos2::new(center.x + half, y)],
+                stroke,
+            );
+        }
+    }
+
+    /// Panel toggle icon (vertical bar with arrow).
+    pub fn draw_panel_right(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+        let half = size * 0.4;
+        let stroke = Stroke::new((size * 0.1).max(1.3), color);
+        // Vertical bar on right
+        painter.line_segment(
+            [
+                Pos2::new(center.x + half * 0.6, center.y - half),
+                Pos2::new(center.x + half * 0.6, center.y + half),
+            ],
+            stroke,
+        );
+        // Rectangle outline
+        let rect = Rect::from_center_size(center, Vec2::new(half * 2.0, half * 2.0));
+        painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Outside);
+    }
+
     /// Plus / Add crosshair icon.
     pub fn draw_plus(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
         let half = size * 0.38;
@@ -877,9 +920,12 @@ impl Icons {
             "pause" => Self::draw_pause(painter, c, icon_sz, fg_color),
             "stop" => Self::draw_stop(painter, c, icon_sz, fg_color),
             "reload" => Self::draw_reload(painter, c, icon_sz, fg_color),
+            "minus" => Self::draw_minus(painter, c, icon_sz, fg_color),
             "plus" => Self::draw_plus(painter, c, icon_sz, fg_color),
             "download" => Self::draw_download(painter, c, icon_sz, fg_color),
             "expand" => Self::draw_expand(painter, c, icon_sz, fg_color),
+            "sidebar" => Self::draw_sidebar_toggle(painter, c, icon_sz, fg_color),
+            "panel_right" => Self::draw_panel_right(painter, c, icon_sz, fg_color),
             _ => {
                 painter.circle_filled(c, icon_sz * 0.35, fg_color);
             }

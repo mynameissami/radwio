@@ -236,42 +236,49 @@ impl AnalyzerView {
                             .collect();
                         if !active_nodes.is_empty() {
                             ui.add_space(4.0);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    RichText::new("Per-Node:").size(11.0).color(p.text_disabled),
-                                );
-                                for na in active_nodes {
-                                    let text = if na.role == NodeRole::Gateway {
-                                        format!("{} RX:{}", na.node_id, na.packets_received)
-                                    } else if na.role == NodeRole::Relay {
-                                        format!(
-                                            "{} FWD:{} ({:.2}% DC)",
-                                            na.node_id, na.packets_forwarded, na.duty_cycle_pct
-                                        )
-                                    } else {
-                                        format!(
-                                            "{} TX:{} PDR:{:.0}% DC:{:.2}%",
-                                            na.node_id,
-                                            na.packets_sent,
-                                            na.delivery_ratio * 100.0,
-                                            na.duty_cycle_pct
-                                        )
-                                    };
-                                    egui::Frame::new()
-                                        .fill(p.bg_raised)
-                                        .stroke(egui::Stroke::new(1.0, p.border))
-                                        .corner_radius(4.0)
-                                        .inner_margin(egui::Margin::symmetric(6, 2))
-                                        .show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new(text)
-                                                    .family(egui::FontFamily::Monospace)
-                                                    .size(10.5)
-                                                    .color(p.text_secondary),
-                                            );
-                                        });
-                                }
-                            });
+                            egui::ScrollArea::horizontal()
+                                .max_height(26.0)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("Per-Node:")
+                                                .size(11.0)
+                                                .color(p.text_disabled),
+                                        );
+                                        for na in active_nodes {
+                                            let text = if na.role == NodeRole::Gateway {
+                                                format!("{} RX:{}", na.node_id, na.packets_received)
+                                            } else if na.role == NodeRole::Relay {
+                                                format!(
+                                                    "{} FWD:{} DC:{:.1}%",
+                                                    na.node_id,
+                                                    na.packets_forwarded,
+                                                    na.duty_cycle_pct
+                                                )
+                                            } else {
+                                                format!(
+                                                    "{} TX:{} PDR:{:.0}%",
+                                                    na.node_id,
+                                                    na.packets_sent,
+                                                    na.delivery_ratio * 100.0,
+                                                )
+                                            };
+                                            egui::Frame::new()
+                                                .fill(p.bg_raised)
+                                                .stroke(egui::Stroke::new(1.0, p.border))
+                                                .corner_radius(4.0)
+                                                .inner_margin(egui::Margin::symmetric(6, 2))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new(text)
+                                                            .family(egui::FontFamily::Monospace)
+                                                            .size(10.5)
+                                                            .color(p.text_secondary),
+                                                    );
+                                                });
+                                        }
+                                    });
+                                });
                         }
                     });
             }

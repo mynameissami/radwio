@@ -21,6 +21,8 @@ pub struct RadwioApp {
     pub playback: PlaybackState,
     pub speed_factor: f64,
     pub is_simulation_mode: bool,
+    pub show_left_panel: bool,
+    pub show_right_panel: bool,
     pub metrics_time_range: usize,
 
     // Timing
@@ -102,6 +104,8 @@ impl RadwioApp {
             playback: PlaybackState::Paused,
             speed_factor: 1.0,
             is_simulation_mode: true,
+            show_left_panel: true,
+            show_right_panel: true,
             metrics_time_range: 0,
             last_frame_time: Instant::now(),
             virtual_time_ms: 0,
@@ -569,6 +573,7 @@ impl eframe::App for RadwioApp {
         let mut on_run_toggle = false;
         let mut on_stop = false;
         let mut on_add_node = false;
+        let mut on_remove_node = false;
         let mut on_configure = false;
         let mut on_export = false;
         let mut on_hw_connect_toggle = false;
@@ -604,6 +609,8 @@ impl eframe::App for RadwioApp {
                     &clock_str,
                     self.hardware_connected,
                     &mut self.is_simulation_mode,
+                    &mut self.show_left_panel,
+                    &mut self.show_right_panel,
                 );
             });
         // Pause simulation if switching to Hardware Mode so sim never silently mutates background stats
@@ -622,25 +629,13 @@ impl eframe::App for RadwioApp {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(8.0);
                     if self.is_simulation_mode {
-                        let (dot_col, status_text) = if self.playback == PlaybackState::Running {
-                            (p.accent_blue, "Simulation running...")
-                        } else {
-                            (p.accent_green, "Simulation ready")
-                        };
-                        Icons::status_dot(ui, dot_col);
-                        ui.add_space(2.0);
-                        ui.label(RichText::new(status_text).size(11.0).color(dot_col));
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("|").size(11.0).color(p.border));
-                        ui.add_space(8.0);
-
                         ui.label(
                             RichText::new(format!("Packets: {}", self.stats.total_transmitted))
                                 .size(11.0)
                                 .color(p.text_secondary),
                         );
                         ui.add_space(8.0);
-                        ui.label(RichText::new("|").size(11.0).color(p.border));
+                        ui.label(RichText::new("│").size(11.0).color(p.border));
                         ui.add_space(8.0);
 
                         let pdr_str = if self.stats.total_transmitted > 0 {
@@ -654,7 +649,7 @@ impl eframe::App for RadwioApp {
                                 .color(p.text_secondary),
                         );
                         ui.add_space(8.0);
-                        ui.label(RichText::new("|").size(11.0).color(p.border));
+                        ui.label(RichText::new("│").size(11.0).color(p.border));
                         ui.add_space(8.0);
 
                         let lat_str = if self.stats.total_received > 0 {
@@ -667,20 +662,29 @@ impl eframe::App for RadwioApp {
                                 .size(11.0)
                                 .color(p.text_secondary),
                         );
-                    } else {
-                        let (dot_col, hw_status) = if self.hardware_connected {
-                            (
-                                p.accent_green,
-                                format!("Hardware online ({})", self.serial_port),
-                            )
-                        } else {
-                            (p.text_secondary, "Hardware disconnected".to_string())
-                        };
-                        Icons::status_dot(ui, dot_col);
-                        ui.add_space(2.0);
-                        ui.label(RichText::new(hw_status).size(11.0).color(dot_col));
                         ui.add_space(8.0);
-                        ui.label(RichText::new("|").size(11.0).color(p.border));
+                        ui.label(RichText::new("│").size(11.0).color(p.border));
+                        ui.add_space(8.0);
+
+                        let total_secs = self.virtual_time_ms / 1000;
+                        let tenths = (self.virtual_time_ms % 1000) / 100;
+                        let mins = (total_secs % 3600) / 60;
+                        let secs = total_secs % 60;
+                        ui.label(
+                            RichText::new(format!("{}:{:02}.{}", mins, secs, tenths))
+                                .size(11.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(p.text_secondary),
+                        );
+                    } else {
+                        let hw_label = if self.hardware_connected {
+                            self.serial_port.clone()
+                        } else {
+                            "No device".to_string()
+                        };
+                        ui.label(RichText::new(hw_label).size(11.0).color(p.text_secondary));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("│").size(11.0).color(p.border));
                         ui.add_space(8.0);
 
                         let tx_cmds = self
@@ -695,7 +699,7 @@ impl eframe::App for RadwioApp {
                             .count();
                         ui.label(
                             RichText::new(format!(
-                                "Ports: {}  |  AT TX: {}  |  RX: {}",
+                                "Ports: {}  │  AT TX: {}  │  RX: {}",
                                 self.discovered_ports.len(),
                                 tx_cmds,
                                 rx_resps
@@ -717,25 +721,28 @@ impl eframe::App for RadwioApp {
             });
 
         // 3. LEFT PANEL: Navigation Sidebar
-        let sidebar_spark = self.sidebar_spark();
-        egui::Panel::left("left_nav_panel")
-            .exact_size(190.0)
-            .resizable(false)
-            .show(ui, |ui| {
-                NavigationSidebar::show(
-                    ui,
-                    &mut self.navigation,
-                    &self.current_exp_name,
-                    self.is_simulation_mode,
-                    self.playback == PlaybackState::Running,
-                    self.hardware_connected,
-                    &self.serial_port,
-                    &sidebar_spark,
-                );
-            });
+        if self.show_left_panel {
+            let sidebar_spark = self.sidebar_spark();
+            egui::Panel::left("left_nav_panel")
+                .exact_size(190.0)
+                .resizable(false)
+                .show(ui, |ui| {
+                    NavigationSidebar::show(
+                        ui,
+                        &mut self.navigation,
+                        &self.current_exp_name,
+                        self.is_simulation_mode,
+                        self.playback == PlaybackState::Running,
+                        self.hardware_connected,
+                        &self.serial_port,
+                        &sidebar_spark,
+                    );
+                });
+        }
 
         // 4. RIGHT PANEL: Inspector on non-dashboard views when a node/packet is selected
-        if self.navigation != NavigationSection::Dashboard
+        if self.show_right_panel
+            && self.navigation != NavigationSection::Dashboard
             && (self.selected_node_id.is_some() || self.selected_packet_id.is_some())
         {
             egui::Panel::right("right_inspector_panel")
@@ -785,6 +792,7 @@ impl eframe::App for RadwioApp {
                     &mut on_stop,
                     &mut on_reset,
                     &mut on_add_node,
+                    &mut on_remove_node,
                     &mut on_configure,
                     &mut on_export,
                     &mut on_hw_connect_toggle,
@@ -1097,6 +1105,23 @@ impl eframe::App for RadwioApp {
             let node = Node::new_end_node(next_id, format!("Node-{:02}", next_id), pos);
             let _ = self.topology.add_node(node);
             topology_modified = true;
+        }
+        if on_remove_node {
+            // Remove the highest-numbered EndNode (never the gateway)
+            let removable: Option<NodeId> = self
+                .topology
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role == NodeRole::EndNode)
+                .map(|(id, _)| *id)
+                .max();
+            if let Some(nid) = removable {
+                self.topology.nodes.remove(&nid);
+                if self.selected_node_id == Some(nid) {
+                    self.selected_node_id = None;
+                }
+                topology_modified = true;
+            }
         }
         if topology_modified {
             if self.topology.is_mesh && !self.sim_config.mesh_routing_enabled {

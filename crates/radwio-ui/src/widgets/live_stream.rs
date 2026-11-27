@@ -49,13 +49,14 @@ impl LivePacketStreamWidget {
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn = egui::Button::new(
+                            RichText::new("View All →").size(11.0).color(p.text_primary),
+                        )
+                        .fill(p.bg_raised)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(5.0);
                         if ui
-                            .add(
-                                egui::Label::new(
-                                    RichText::new("View All ->").size(12.0).color(p.text_primary),
-                                )
-                                .sense(egui::Sense::click()),
-                            )
+                            .add(btn)
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {

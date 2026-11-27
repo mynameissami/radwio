@@ -42,6 +42,7 @@ impl DashboardView {
         on_stop: &mut bool,
         on_reset: &mut bool,
         on_add_node: &mut bool,
+        on_remove_node: &mut bool,
         on_configure: &mut bool,
         on_export: &mut bool,
         on_hw_connect_toggle: &mut bool,
@@ -428,6 +429,7 @@ impl DashboardView {
                             let mut on_sec2 = false;
                             let mut on_tile4 = false;
                             let mut on_tile5 = false;
+                            let mut on_tile6 = false;
 
                             QuickControlsGrid::show(
                                 ui,
@@ -441,6 +443,7 @@ impl DashboardView {
                                 &mut on_sec2,
                                 &mut on_tile4,
                                 &mut on_tile5,
+                                &mut on_tile6,
                                 on_export,
                             );
 
@@ -458,6 +461,9 @@ impl DashboardView {
                                     *on_add_node = true;
                                 }
                                 if on_tile5 {
+                                    *on_remove_node = true;
+                                }
+                                if on_tile6 {
                                     *on_configure = true;
                                 }
                             } else {

@@ -74,12 +74,33 @@ mod tests {
                 .frame(top_frame)
                 .min_size(52.0)
                 .show(ui, |ui| {
-                    TopToolbar::show(ui, &mut playback, "LOCAL 01:37:01", false, &mut is_sim_mode);
+                    let mut show_left = true;
+                    let mut show_right = true;
+                    TopToolbar::show(
+                        ui,
+                        &mut playback,
+                        "LOCAL 01:37:01",
+                        false,
+                        &mut is_sim_mode,
+                        &mut show_left,
+                        &mut show_right,
+                    );
                 });
 
             egui::CentralPanel::default().show(ui, |ui| {
-                let (mut f0, mut f1, mut f2, mut f3, mut f4, mut f5, mut f6, mut f7, mut f8) = (
-                    false, false, false, false, false, false, false, false, false,
+                let (
+                    mut f0,
+                    mut f1,
+                    mut f2,
+                    mut f3,
+                    mut f4,
+                    mut f5,
+                    mut f6,
+                    mut f7,
+                    mut f8,
+                    mut f9,
+                ) = (
+                    false, false, false, false, false, false, false, false, false, false,
                 );
                 DashboardView::show(
                     ui,
@@ -109,6 +130,7 @@ mod tests {
                     &mut f6,
                     &mut f7,
                     &mut f8,
+                    &mut f9,
                 );
                 AnalyzerView::show(
                     ui,

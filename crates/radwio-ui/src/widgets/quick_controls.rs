@@ -18,6 +18,7 @@ impl QuickControlsGrid {
         on_secondary_2: &mut bool,
         on_tile_4: &mut bool,
         on_tile_5: &mut bool,
+        on_tile_6: &mut bool,
         on_export: &mut bool,
     ) {
         let p = Theme::p();
@@ -77,8 +78,8 @@ impl QuickControlsGrid {
 
                     ui.add_space(6.0);
 
-                    // Row 2: Add Node | Configure | Export
-                    ui.columns(3, |cols| {
+                    // Row 2: Add Node | Remove Node | Configure | Export
+                    ui.columns(4, |cols| {
                         Self::tile(
                             &mut cols[0],
                             tile_h,
@@ -91,14 +92,23 @@ impl QuickControlsGrid {
                         Self::tile(
                             &mut cols[1],
                             tile_h,
-                            "gear",
-                            "Configure",
+                            "minus",
+                            "Remove Node",
                             false,
                             true,
                             on_tile_5,
                         );
                         Self::tile(
                             &mut cols[2],
+                            tile_h,
+                            "gear",
+                            "Configure",
+                            false,
+                            true,
+                            on_tile_6,
+                        );
+                        Self::tile(
+                            &mut cols[3],
                             tile_h,
                             "download",
                             "Export",
@@ -246,6 +256,7 @@ impl QuickControlsGrid {
             "stop" => Icons::draw_stop(painter, icon_center, 14.0, fg),
             "reload" => Icons::draw_reload(painter, icon_center, 15.0, fg),
             "plus" => Icons::draw_plus(painter, icon_center, 15.0, fg),
+            "minus" => Icons::draw_minus(painter, icon_center, 15.0, fg),
             "gear" => Icons::draw_gear(painter, icon_center, 15.0, fg),
             "download" => Icons::draw_download(painter, icon_center, 15.0, fg),
             "plug" => Icons::draw_plug(painter, icon_center, 15.0, fg),
