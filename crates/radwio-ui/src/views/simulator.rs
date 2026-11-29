@@ -147,11 +147,11 @@ impl SimulatorView {
                         section_header(
                             ui,
                             "",
-                            "Channel Physics, Collisions & Protocol Rules (Phase 4 & 9)",
+                            "Channel Physics, Collisions & Protocol Rules",
                             Some("Simplified explicit propagation & protocol model — changes propagate immediately"),
                         );
 
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui
                                 .checkbox(
                                     &mut sim_config.collision_modeling,
@@ -201,7 +201,7 @@ impl SimulatorView {
 
                         ui.add_space(6.0);
 
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new("Path-Loss Exp")
                                     .size(12.0)
@@ -287,7 +287,7 @@ impl SimulatorView {
                             *selected_inject_node = Some(current);
 
                             if let Some(sel) = selected_inject_node.as_mut() {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(
                                         RichText::new("Source")
                                             .size(13.0)

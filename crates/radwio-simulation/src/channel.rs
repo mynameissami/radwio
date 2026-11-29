@@ -14,6 +14,10 @@ pub struct SimulationConfig {
     pub fading_std_db: f32,
     pub mesh_routing_enabled: bool,
     pub max_hops: u8,
+    #[serde(default)]
+    pub regional_band: RegionalBand,
+    #[serde(default)]
+    pub enforce_duty_cycle: bool,
 }
 
 impl Default for SimulationConfig {
@@ -29,6 +33,8 @@ impl Default for SimulationConfig {
             fading_std_db: 2.5,
             mesh_routing_enabled: false,
             max_hops: 3,
+            regional_band: RegionalBand::EU868,
+            enforce_duty_cycle: false,
         }
     }
 }

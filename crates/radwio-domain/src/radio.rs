@@ -76,6 +76,60 @@ impl CodingRate {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum RegionalBand {
+    #[default]
+    EU868,
+    US915,
+    AS923,
+    AU915,
+}
+
+impl RegionalBand {
+    pub fn all() -> &'static [RegionalBand] {
+        &[
+            RegionalBand::EU868,
+            RegionalBand::US915,
+            RegionalBand::AS923,
+            RegionalBand::AU915,
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            RegionalBand::EU868 => "EU868 (1% DC)",
+            RegionalBand::US915 => "US915 (No DC)",
+            RegionalBand::AS923 => "AS923 (1% DC)",
+            RegionalBand::AU915 => "AU915 (No DC)",
+        }
+    }
+
+    /// Regulatory sub-band duty-cycle cap as a fraction (e.g., 0.01 = 1%), or None if dwell-time regulated.
+    pub fn duty_cycle_limit(&self) -> Option<f64> {
+        match self {
+            RegionalBand::EU868 | RegionalBand::AS923 => Some(0.01),
+            RegionalBand::US915 | RegionalBand::AU915 => None,
+        }
+    }
+
+    pub fn max_tx_power_dbm(&self) -> i8 {
+        match self {
+            RegionalBand::EU868 => 14,
+            RegionalBand::AS923 => 16,
+            RegionalBand::US915 | RegionalBand::AU915 => 30,
+        }
+    }
+
+    pub fn default_freq_hz(&self) -> u64 {
+        match self {
+            RegionalBand::EU868 => 868_100_000,
+            RegionalBand::US915 => 902_300_000,
+            RegionalBand::AS923 => 923_200_000,
+            RegionalBand::AU915 => 915_200_000,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RadioConfiguration {
     pub frequency_hz: u64,

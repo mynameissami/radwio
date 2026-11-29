@@ -512,37 +512,6 @@ impl RadwioApp {
             Err(e) => self.export_status = Some(format!("Serialization error: {}", e)),
         }
     }
-
-    fn sidebar_spark(&self) -> Vec<f32> {
-        if self.is_simulation_mode {
-            if self.packets.is_empty() {
-                return vec![0.05; 10];
-            }
-            let bins = 10usize;
-            let chunk = (self.packets.len() / bins).max(1);
-            let vals: Vec<f32> = self
-                .packets
-                .chunks(chunk)
-                .take(bins)
-                .map(|c| c.len() as f32)
-                .collect();
-            let max_v = vals.iter().copied().fold(1.0_f32, f32::max);
-            vals.into_iter().map(|v| (v / max_v).max(0.08)).collect()
-        } else if self.hardware_logs.is_empty() {
-            vec![0.05; 10]
-        } else {
-            let bins = 10usize;
-            let chunk = (self.hardware_logs.len() / bins).max(1);
-            let vals: Vec<f32> = self
-                .hardware_logs
-                .chunks(chunk)
-                .take(bins)
-                .map(|c| c.len() as f32)
-                .collect();
-            let max_v = vals.iter().copied().fold(1.0_f32, f32::max);
-            vals.into_iter().map(|v| (v / max_v).max(0.08)).collect()
-        }
-    }
 }
 
 impl eframe::App for RadwioApp {
@@ -722,7 +691,6 @@ impl eframe::App for RadwioApp {
 
         // 3. LEFT PANEL: Navigation Sidebar
         if self.show_left_panel {
-            let sidebar_spark = self.sidebar_spark();
             egui::Panel::left("left_nav_panel")
                 .exact_size(190.0)
                 .resizable(false)
@@ -732,10 +700,8 @@ impl eframe::App for RadwioApp {
                         &mut self.navigation,
                         &self.current_exp_name,
                         self.is_simulation_mode,
-                        self.playback == PlaybackState::Running,
                         self.hardware_connected,
                         &self.serial_port,
-                        &sidebar_spark,
                     );
                 });
         }

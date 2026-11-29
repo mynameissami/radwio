@@ -1,6 +1,5 @@
 use crate::icons::Icons;
 use crate::theme::Theme;
-use crate::widgets::sparkline::draw_sparkline;
 use egui::{Color32, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -50,16 +49,13 @@ impl NavigationSection {
 pub struct NavigationSidebar;
 
 impl NavigationSidebar {
-    #[allow(clippy::too_many_arguments)]
     pub fn show(
         ui: &mut Ui,
         current: &mut NavigationSection,
         active_exp_name: &str,
         is_simulation_mode: bool,
-        is_sim_running: bool,
         hardware_connected: bool,
         serial_port: &str,
-        activity_spark: &[f32],
     ) {
         let p = Theme::p();
 
@@ -119,60 +115,6 @@ impl NavigationSidebar {
                                     .strong()
                                     .color(p.text_primary),
                             );
-                        });
-
-                    ui.add_space(8.0);
-
-                    // Real operational status card (sparkline preserves clean graph accent)
-                    Frame::new()
-                        .fill(p.bg_card)
-                        .stroke(Stroke::new(1.0, p.border))
-                        .corner_radius(8)
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                let (dot_col, title, subtitle) = if is_simulation_mode {
-                                    if is_sim_running {
-                                        (p.accent, "Simulation Active", "Discrete-event loop")
-                                    } else {
-                                        (p.ok, "Simulator Ready", "Deterministic idle")
-                                    }
-                                } else if hardware_connected {
-                                    (p.ok, "Wio-E5 Online", "Serial UART connected")
-                                } else {
-                                    (p.text_secondary, "Hardware Offline", "Connect USB serial")
-                                };
-
-                                ui.horizontal(|ui| {
-                                    Icons::status_dot(ui, dot_col);
-                                    ui.add_space(2.0);
-                                    ui.label(
-                                        RichText::new(title)
-                                            .size(11.5)
-                                            .strong()
-                                            .color(p.text_primary),
-                                    );
-                                });
-                                ui.add_space(1.0);
-                                ui.label(RichText::new(subtitle).size(9.5).color(p.text_disabled));
-                                ui.add_space(4.0);
-
-                                let spark_col = if is_simulation_mode {
-                                    p.accent
-                                } else if hardware_connected {
-                                    p.ok
-                                } else {
-                                    p.text_disabled
-                                };
-                                draw_sparkline(
-                                    ui,
-                                    ui.available_width().max(60.0),
-                                    16.0,
-                                    spark_col,
-                                    30,
-                                    activity_spark,
-                                );
-                            });
                         });
 
                     ui.add_space(12.0);

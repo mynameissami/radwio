@@ -127,7 +127,8 @@ impl ReportsView {
             if let Some(ds) = ppk2_dataset {
                 ui.add_space(10.0);
                 card(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!("Attached PPK2 Power Run: {}", ds.name))
                                 .size(13.0)
@@ -162,7 +163,7 @@ impl ReportsView {
                     Some("Writes provenance-tagged CSV, JSON, and Markdown technical reports into ./exports/"),
                 );
 
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let has_rows = if is_simulation_mode {
                         !packets.is_empty()
                     } else {

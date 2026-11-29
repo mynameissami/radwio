@@ -28,6 +28,8 @@ pub struct SimulationEngine {
     pending_acks: HashMap<PacketId, (NodeId, u32, String, u8)>,
     /// Tracks logical originators for multi-hop forwarded packets
     packet_originators: HashMap<PacketId, NodeId>,
+    /// Tracks earliest next allowed TX timestamp (ms) per node when duty-cycle enforcement is enabled
+    node_next_allowed_tx_ms: HashMap<NodeId, u64>,
 }
 
 impl SimulationEngine {
@@ -52,6 +54,7 @@ impl SimulationEngine {
             seen_sequences: HashSet::new(),
             pending_acks: HashMap::new(),
             packet_originators: HashMap::new(),
+            node_next_allowed_tx_ms: HashMap::new(),
         };
         engine.init_schedules();
         engine
@@ -71,6 +74,7 @@ impl SimulationEngine {
         self.seen_sequences.clear();
         self.pending_acks.clear();
         self.packet_originators.clear();
+        self.node_next_allowed_tx_ms.clear();
 
         for node in self.topology.nodes.values_mut() {
             node.packets_sent = 0;
@@ -256,6 +260,54 @@ impl SimulationEngine {
         let src_pwr = hop_src_node.tx_power_dbm;
 
         let now_ms = self.virtual_time.as_ms();
+
+        if self.config.enforce_duty_cycle {
+            if let Some(limit) = self.config.regional_band.duty_cycle_limit() {
+                if let Some(&earliest_ms) = self.node_next_allowed_tx_ms.get(&hop_src_id) {
+                    if now_ms < earliest_ms {
+                        let mut pkt = Packet::new(
+                            origin_id,
+                            self.topology.coordinator_id,
+                            sequence_number,
+                            payload_text,
+                            &radio_cfg,
+                            now_ms,
+                        );
+                        pkt.status = PacketStatus::Lost;
+                        pkt.retry_attempt = retry_attempt;
+                        pkt.hop_count = hop_count;
+                        let reason = format!(
+                            "Duty cycle limit exceeded ({}, next TX at {} ms)",
+                            self.config.regional_band.label(),
+                            earliest_ms
+                        );
+                        pkt.loss_reason = Some(reason.clone());
+                        let pid = pkt.id;
+                        self.packet_history.push(pkt);
+                        return Some(vec![
+                            SimulationEvent::PacketCreated {
+                                packet_id: pid,
+                                node_id: origin_id,
+                                seq: sequence_number,
+                                timestamp_ms: now_ms,
+                            },
+                            SimulationEvent::PacketLost {
+                                packet_id: pid,
+                                source_id: hop_src_id,
+                                destination_id: self.topology.coordinator_id,
+                                reason,
+                                timestamp_ms: now_ms,
+                            },
+                        ]);
+                    }
+                }
+                let est_toa_ms = radio_cfg.calculate_time_on_air_ms(payload_text.len());
+                let off_time_ms = (est_toa_ms * (1.0 / limit - 1.0)).ceil() as u64;
+                let tx_end_ms = now_ms + est_toa_ms.ceil().max(1.0) as u64;
+                self.node_next_allowed_tx_ms
+                    .insert(hop_src_id, tx_end_ms + off_time_ms);
+            }
+        }
 
         let dest_id = match self.topology.next_hop_toward_gateway(hop_src_id) {
             Some(next) => next,

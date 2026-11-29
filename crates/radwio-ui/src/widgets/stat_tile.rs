@@ -7,6 +7,7 @@ pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, delta: Option<&str>) {
     let p = Theme::p();
     crate::widgets::card::card(ui, |ui| {
         ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
             ui.label(
                 RichText::new(label.to_uppercase())
                     .size(11.0)

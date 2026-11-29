@@ -24,6 +24,7 @@ pub struct LossBreakdown {
     pub sensitivity_or_snr: u64,
     pub routing_or_hop_limit: u64,
     pub ack_timeout: u64,
+    pub duty_cycle_exceeded: u64,
     pub channel_loss: u64,
 }
 
@@ -33,6 +34,7 @@ impl LossBreakdown {
             + self.sensitivity_or_snr
             + self.routing_or_hop_limit
             + self.ack_timeout
+            + self.duty_cycle_exceeded
             + self.channel_loss
     }
 }
@@ -232,6 +234,8 @@ impl NetworkAnalytics {
                         loss_breakdown.routing_or_hop_limit += 1;
                     } else if reason.contains("timeout") || reason.contains("ack") {
                         loss_breakdown.ack_timeout += 1;
+                    } else if reason.contains("duty cycle") {
+                        loss_breakdown.duty_cycle_exceeded += 1;
                     } else {
                         loss_breakdown.channel_loss += 1;
                     }
@@ -290,6 +294,56 @@ impl NetworkAnalytics {
             total_forwards,
             ack_received_count,
             per_node: node_map.into_values().collect(),
+        }
+    }
+}
+
+/// Compares simulated packet metrics against live hardware RX captures (HIL validation).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HilComparison {
+    pub sim_packets: u64,
+    pub hw_packets: u64,
+    pub sim_avg_rssi_dbm: Option<f32>,
+    pub hw_avg_rssi_dbm: Option<f32>,
+    pub sim_avg_snr_db: Option<f32>,
+    pub hw_avg_snr_db: Option<f32>,
+    pub rssi_delta_db: Option<f32>,
+    pub snr_delta_db: Option<f32>,
+}
+
+impl HilComparison {
+    pub fn compute(sim_packets: &[Packet], hw_packets: &[Packet]) -> Self {
+        let avg_opt = |vals: Vec<f32>| -> Option<f32> {
+            if vals.is_empty() {
+                None
+            } else {
+                Some(vals.iter().sum::<f32>() / vals.len() as f32)
+            }
+        };
+
+        let sim_avg_rssi = avg_opt(sim_packets.iter().filter_map(|p| p.rssi_dbm).collect());
+        let hw_avg_rssi = avg_opt(hw_packets.iter().filter_map(|p| p.rssi_dbm).collect());
+        let sim_avg_snr = avg_opt(sim_packets.iter().filter_map(|p| p.snr_db).collect());
+        let hw_avg_snr = avg_opt(hw_packets.iter().filter_map(|p| p.snr_db).collect());
+
+        let rssi_delta_db = match (sim_avg_rssi, hw_avg_rssi) {
+            (Some(s), Some(h)) => Some(h - s),
+            _ => None,
+        };
+        let snr_delta_db = match (sim_avg_snr, hw_avg_snr) {
+            (Some(s), Some(h)) => Some(h - s),
+            _ => None,
+        };
+
+        Self {
+            sim_packets: sim_packets.len() as u64,
+            hw_packets: hw_packets.len() as u64,
+            sim_avg_rssi_dbm: sim_avg_rssi,
+            hw_avg_rssi_dbm: hw_avg_rssi,
+            sim_avg_snr_db: sim_avg_snr,
+            hw_avg_snr_db: hw_avg_snr,
+            rssi_delta_db,
+            snr_delta_db,
         }
     }
 }
