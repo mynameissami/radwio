@@ -4,6 +4,10 @@
 
 Developed in **Rust** with **egui / eframe**, it combines a configurable discrete-event software-defined network simulator with SQLite persistence, deep network analytics, real serial integration with the **Seeed Studio Wio-E5 Development Kit** (POSIX on Linux, COM ports on Windows), and power measurement workflows for the **Nordic Power Profiler Kit II (PPK2)** via CSV import.
 
+<p align="center">
+  <img src="docs/images/dashboard.png" alt="radwio dashboard with topology canvas, live packet stream and performance metrics" width="900">
+</p>
+
 ---
 
 ## 🌟 Key Features
@@ -33,6 +37,15 @@ Developed in **Rust** with **egui / eframe**, it combines a configurable discret
 - **OLED Dark-Black Desktop UI & Strict Data Provenance**:
   - Breathable top bar, pure dark-black theme with monochrome vector icons and color-coded telemetry charts
   - Explicit provenance separation (`Simulation`, `Hardware`, `ImportedMeasurement`) — zero fabricated hardware or placeholder metrics
+
+---
+
+## 🖼️ Screenshots
+
+| Hardware interface | Live topology & simulation |
+|:---:|:---:|
+| <img src="docs/images/hardware-interface.png" alt="Wio-E5 hardware interface showing device identity, port selection and safety-gated AT commands" width="420"> | <img src="docs/images/topology-simulation.png" alt="Topology view showing nodes, links and simulation controls" width="420"> |
+| Real UART bridge with safety-gated AT commands | Interactive network canvas with live packet flow |
 
 ---
 
