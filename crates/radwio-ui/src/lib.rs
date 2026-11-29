@@ -43,11 +43,20 @@ mod tests {
 
     #[test]
     fn test_ui_views_render_cleanly_at_1280x720() {
+        test_ui_render_at_resolution(1280.0, 720.0)
+    }
+
+    #[test]
+    fn test_ui_views_render_cleanly_at_1920x1080() {
+        test_ui_render_at_resolution(1920.0, 1080.0)
+    }
+
+    fn test_ui_render_at_resolution(screen_width: f32, screen_height: f32) {
         let ctx = egui::Context::default();
         let raw_input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::Vec2::new(1280.0, 720.0),
+                egui::Vec2::new(screen_width, screen_height),
             )),
             ..Default::default()
         };
@@ -162,11 +171,15 @@ mod tests {
             let mut rects = Vec::new();
             collect_rects(&cs.shape, &mut rects);
             for r in rects {
+                // Right-aligned: pill's center x position must be past 80% screen width,
+                // so both clock & status pills count as "on the right edge" even if one
+                // is visually left of the other in the RTL layout.
+                let pill_center_x = r.left() + r.width() / 2.0;
                 if r.top() >= 0.0
                     && r.bottom() <= 55.0
                     && r.height() >= 18.0
                     && r.height() <= 38.0
-                    && r.left() > 800.0
+                    && pill_center_x > screen_width * 0.8
                 {
                     top_chips.push(r);
                 }

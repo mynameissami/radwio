@@ -6,7 +6,8 @@ use crate::widgets::{card, primary_button, secondary_button, section_header, sta
 use egui::{Color32, CursorIcon, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use radwio_domain::wire::WireFrame;
 use radwio_hardware::{
-    classify_wio_e5_command, CommandSafety, HardwareLogEntry, SerialPortInfo, WioE5DeviceInfo,
+    classify_wio_e5_command, CommandSafety, HardwareConnectionState, HardwareLogEntry,
+    SerialPortInfo, WioE5DeviceInfo,
 };
 
 pub const REGIONAL_BANDS: &[&str] = &[
@@ -42,6 +43,7 @@ impl HardwareView {
         on_send_command: &mut Option<(String, bool)>,
         on_clear_logs: &mut bool,
     ) {
+        let connection_state = device_info.connection_state;
         let p = Theme::p();
         ui.vertical(|ui| {
             // Page header
@@ -53,11 +55,8 @@ impl HardwareView {
                         .strong()
                         .color(p.text_primary),
                 );
-                if is_connected {
-                    status_pill(ui, "Connected", Status::Ok);
-                } else {
-                    status_pill(ui, "Disconnected", Status::Neutral);
-                }
+                // Show connection state pill
+                status_pill(ui, connection_state.label(), if connection_state.is_healthy() { Status::Ok } else { Status::Neutral });
             });
             ui.label(
                 RichText::new(
@@ -115,7 +114,7 @@ impl HardwareView {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new("Device Path").size(13.0).color(p.text_secondary));
                             ui.add_enabled(
-                                !is_connected,
+                                !connection_state.is_healthy(),
                                 egui::TextEdit::singleline(port_name)
                                     .hint_text("Type port path or Scan")
                                     .desired_width(180.0),
@@ -131,16 +130,19 @@ impl HardwareView {
                                 });
                             ui.add_space(8.0);
 
-                            if is_connected {
-                                if secondary_button(ui, "Disconnect").clicked() {
-                                    *on_connect_toggle = true;
-                                }
-                            } else {
-                                ui.add_enabled_ui(!port_name.trim().is_empty(), |ui| {
+                            // Connection toggle shows differently based on state
+                            match connection_state {
+                                HardwareConnectionState::Disconnected | HardwareConnectionState::PortDiscovered => {
                                     if primary_button(ui, "Connect Hardware").clicked() {
                                         *on_connect_toggle = true;
                                     }
-                                });
+                                }
+                                HardwareConnectionState::PortOpened => {
+                                    if secondary_button(ui, "Disconnect").clicked() {
+                                        *on_connect_toggle = true;
+                                    }
+                                }
+                                _ => {}
                             }
                         });
 
@@ -238,15 +240,15 @@ impl HardwareView {
                             Some("Categories 1–2 allowed immediately · Categories 3–4 require confirmation · Category 5 blocked"),
                         );
 
-                        // Safe Read-only quick buttons
+                        // Safe Read-only quick buttons (Category 1-2)
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
-                                RichText::new("Safe Queries:")
+                                RichText::new("Safe Queries (Read-Only):")
                                     .size(12.0)
                                     .color(p.text_secondary),
                             );
-                            for cmd in ["AT", "AT+VER", "AT+ID", "AT+MODE", "AT+DR", "AT+CH"] {
-                                let resp = ui.add_enabled(is_connected, egui::Button::new(cmd));
+                            for cmd in ["AT", "AT+VER", "AT+ID", "AT+MODE=?", "AT+DR=?", "AT+CH=?"] {
+                                let resp = ui.add_enabled(connection_state.is_healthy(), egui::Button::new(cmd));
                                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                                     *on_send_command = Some((cmd.to_string(), false));
                                 }

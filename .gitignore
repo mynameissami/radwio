@@ -1,6 +1,59 @@
-/target
+# Rust / Cargo
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# IDEs and editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs
+*.log
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Local configuration and temporary files
+*.tmp
+*.bak
+
+# SQLite databases
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Rust build artifacts
+/target/
+**/target/
+
+# Test artifacts
+tests/**/tmp*
+tests/**/capture*
+tests/**/*.png
+tests/**/*.jpg
+
+# Backup files
+*~
+*.bak
+*.swp
+
+# macOS
 .DS_Store
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Linux
+*~

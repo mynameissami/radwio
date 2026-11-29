@@ -243,6 +243,17 @@ impl RadwioApp {
                     self.device_info = device_info;
                     self.hardware_logs = logs;
                     self.hardware_error = error;
+                    // Update topology to reflect hardware state: single Wio-E5 node
+                    if connected {
+                        let mut topo = NetworkTopology::new(NodeId(1));
+                        topo.nodes
+                            .insert(NodeId(1), Node::new_end_node(1, "Wio-E5", (350.0, 250.0)));
+                        topo.is_mesh = false;
+                        self.topology = topo;
+                    } else {
+                        // Revert to default star when disconnected
+                        self.topology = NetworkTopology::create_default_star();
+                    }
                 }
                 WorkerResponse::HardwareRxPackets(pkts) => {
                     self.hardware_packets.extend(pkts);
@@ -790,6 +801,7 @@ impl eframe::App for RadwioApp {
                     &mut self.seed,
                     &mut self.speed_factor,
                     &mut self.sim_config,
+                    &mut self.playback,
                     &mut on_config_changed,
                     &mut on_step_once,
                     &mut on_reseed,

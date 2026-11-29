@@ -1,6 +1,7 @@
 // SimulatorView — seed config, speed multiplier, channel/ACK/mesh physics, batch run, injection
 
 use crate::theme::Theme;
+use crate::toolbar::PlaybackState;
 use crate::widgets::{card, primary_button, secondary_button, section_header, status_pill, Status};
 use egui::{RichText, ScrollArea, Ui};
 use radwio_domain::prelude::*;
@@ -10,11 +11,13 @@ pub struct SimulatorView;
 
 impl SimulatorView {
     #[allow(clippy::too_many_arguments)]
+    #[allow(unused_variables)]
     pub fn show(
         ui: &mut Ui,
         seed: &mut u64,
         speed_factor: &mut f64,
         sim_config: &mut SimulationConfig,
+        playback: &mut PlaybackState,
         on_config_changed: &mut bool,
         on_step_once: &mut bool,
         on_reseed: &mut bool,
@@ -127,16 +130,26 @@ impl SimulatorView {
                                 }
                             }
 
-                            ui.add_space(12.0);
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if ui.add_enabled(!matches!(*playback, PlaybackState::Running), egui::Button::new("Run")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    *playback = PlaybackState::Running;
+                                }
+                                if ui.add_enabled(matches!(*playback, PlaybackState::Running), egui::Button::new("Pause")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    *playback = PlaybackState::Paused;
+                                }
+                                if ui.add_enabled(true, egui::Button::new("Reset")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    *on_reseed = true;
+                                }
+                            });
+                            ui.add_space(4.0);
                             if secondary_button(ui, "Step 1 Event").clicked() {
                                 *on_step_once = true;
                             }
-                            for &cnt in &[100_usize, 500, 1000] {
-                                if secondary_button(ui, format!("{} events", cnt)).clicked() {
-                                    *batch_event_count = cnt;
-                                    *on_batch_run = true;
-                                }
-                            }
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("Live events:").size(12.0).color(p.text_secondary));
+                                ui.label(RichText::new(format!("{}", batch_event_count)).size(12.0).color(p.text_primary));
+                            });
                         });
                     });
 

@@ -3,8 +3,8 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use radwio_domain::prelude::*;
 use radwio_hardware::{
     discover_serial_ports, parse_unsolicited_rx_frames, parse_wio_e5_response, DeviceAdapter,
-    HardwareCommand, HardwareLogEntry, HardwareRxFrame, SerialPortInfo, SerialWioE5Adapter,
-    WioE5DeviceInfo,
+    HardwareCommand, HardwareConnectionState, HardwareLogEntry, HardwareRxFrame, SerialPortInfo,
+    SerialWioE5Adapter, WioE5DeviceInfo,
 };
 use radwio_simulation::prelude::*;
 use radwio_storage::prelude::*;
@@ -152,6 +152,9 @@ impl SimulationWorker {
                                             last_err = Some(e);
                                         }
                                     }
+                                    // Mark device as responding after successful connection
+                                    device_info.connection_state =
+                                        HardwareConnectionState::DeviceResponding;
                                     let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
                                         connected: true,
                                         device_info: device_info.clone(),
@@ -587,6 +590,26 @@ impl SimulationWorker {
         match adapter.send_command(&cmd) {
             Ok(resp) => {
                 parse_wio_e5_response(&resp.raw, device_info);
+                // Update connection state based on successful command execution
+                match device_info.connection_state {
+                    HardwareConnectionState::Disconnected => {
+                        if adapter.is_connected() {
+                            device_info.connection_state = HardwareConnectionState::PortOpened;
+                        }
+                    }
+                    HardwareConnectionState::PortOpened => {
+                        if !device_info.firmware.is_none() || !device_info.dev_addr.is_none() {
+                            device_info.connection_state =
+                                HardwareConnectionState::DeviceResponding;
+                        }
+                    }
+                    HardwareConnectionState::DeviceResponding => {
+                        if !device_info.mode.is_none() && !device_info.region.is_none() {
+                            device_info.connection_state = HardwareConnectionState::InfoRetrieved;
+                        }
+                    }
+                    _ => {}
+                }
                 let raw_out = resp.raw.clone();
                 logs.push(HardwareLogEntry {
                     timestamp: Utc::now(),

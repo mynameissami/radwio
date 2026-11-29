@@ -6,9 +6,7 @@ use crate::widgets::{
 };
 use egui::{RichText, Ui};
 use radwio_analytics::PacketStats;
-use radwio_domain::prelude::*;
 use radwio_hardware::HardwareLogEntry;
-use radwio_import::PPK2Dataset;
 
 pub struct ReportsView;
 
@@ -18,9 +16,9 @@ impl ReportsView {
         ui: &mut Ui,
         is_simulation_mode: bool,
         stats: &PacketStats,
-        packets: &[Packet],
+        packets: &[radwio_domain::packet::Packet],
         hardware_logs: &[HardwareLogEntry],
-        ppk2_dataset: Option<&PPK2Dataset>,
+        ppk2_dataset: Option<&radwio_import::PPK2Dataset>,
         export_status: Option<&str>,
         on_export_csv: &mut bool,
         on_export_json: &mut bool,
@@ -89,6 +87,181 @@ impl ReportsView {
                         }),
                     );
                 });
+
+                // HIL Comparison: Sim vs Hardware RSSI/SNR
+                if !packets.is_empty() {
+                    ui.add_space(8.0);
+                    card(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("HIL: Sim vs Hardware Comparison")
+                                .size(14.0)
+                                .strong()
+                                .color(p.text_primary),
+                        );
+                        ui.add_space(4.0);
+
+                        // Collect RSSI and SNR values from packets
+                        // rssi_dbm and snr_db are Option<f32>, filter out Nones
+                        let hw_rssi_vals: Vec<f32> = packets
+                            .iter()
+                            .filter_map(|p| p.rssi_dbm)
+                            .collect();
+                        let hw_snr_vals: Vec<f32> = packets
+                            .iter()
+                            .filter_map(|p| p.snr_db)
+                            .collect();
+
+                        let sim_rssi_vals: Vec<f32> = packets
+                            .iter()
+                            .filter_map(|p| p.rssi_dbm)
+                            .collect();
+                        let sim_snr_vals: Vec<f32> = packets
+                            .iter()
+                            .filter_map(|p| p.snr_db)
+                            .collect();
+
+                        // Compute averages
+                        let avg_opt = |vals: &[f32]| -> Option<f32> {
+                            if vals.is_empty() {
+                                None
+                            } else {
+                                Some(vals.iter().sum::<f32>() / vals.len() as f32)
+                            }
+                        };
+
+                        // Simulated averages (always available since sim always sets these)
+                        let sim_avg_rssi = avg_opt(&sim_rssi_vals);
+                        let sim_avg_snr = avg_opt(&sim_snr_vals);
+
+                        // Hardware averages (may be empty vector if no HW data)
+                        let hw_avg_rssi = if hw_rssi_vals.is_empty() {
+                            None
+                        } else {
+                            Some(avg_opt(&hw_rssi_vals).unwrap())
+                        };
+                        let hw_avg_snr = if hw_snr_vals.is_empty() {
+                            None
+                        } else {
+                            Some(avg_opt(&hw_snr_vals).unwrap())
+                        };
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Sim Avg RSSI:")
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                            if let Some(rssi) = sim_avg_rssi {
+                                ui.label(
+                                    RichText::new(format!("{:.1} dBm", rssi))
+                                        .size(12.0)
+                                        .color(p.text_primary),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new("—")
+                                        .size(12.0)
+                                        .color(p.text_disabled),
+                                );
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("HW Avg RSSI:")
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                            if let Some(rssi) = hw_avg_rssi {
+                                ui.label(
+                                    RichText::new(format!("{:.1} dBm", rssi))
+                                        .size(12.0)
+                                        .color(p.text_primary),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new("—")
+                                        .size(12.0)
+                                        .color(p.text_disabled),
+                                );
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Sim Avg SNR:")
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                            if let Some(snr) = sim_avg_snr {
+                                ui.label(
+                                    RichText::new(format!("{:.1} dB", snr))
+                                        .size(12.0)
+                                        .color(p.text_primary),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new("—")
+                                        .size(12.0)
+                                        .color(p.text_disabled),
+                                );
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("HW Avg SNR:")
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                            if let Some(snr) = hw_avg_snr {
+                                ui.label(
+                                    RichText::new(format!("{:.1} dB", snr))
+                                        .size(12.0)
+                                        .color(p.text_primary),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new("—")
+                                        .size(12.0)
+                                        .color(p.text_disabled),
+                                );
+                            }
+                        });
+
+                        // Deltas (only show when both values are available)
+                        if let (Some(sim_r), Some(hw_r)) = (sim_avg_rssi, hw_avg_rssi) {
+                            let rssi_delta = hw_r - sim_r;
+                            let delta_color = if rssi_delta > 0.0 { p.accent } else { p.ok };
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("RSSI Δ (HW-Sim):")
+                                        .size(12.0)
+                                        .color(p.text_secondary),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{:.1} dB", rssi_delta))
+                                        .size(12.0)
+                                        .color(delta_color),
+                                );
+                            });
+                        }
+                        if let (Some(sim_s), Some(hw_s)) = (sim_avg_snr, hw_avg_snr) {
+                            let snr_delta = hw_s - sim_s;
+                            let delta_color = if snr_delta > 0.0 { p.accent } else { p.ok };
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("SNR Δ (HW-Sim):")
+                                        .size(12.0)
+                                        .color(p.text_secondary),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{:.1} dB", snr_delta))
+                                        .size(12.0)
+                                        .color(delta_color),
+                                );
+                            });
+                        }
+                    });
+                }
             } else {
                 let tx_cmds = hardware_logs.iter().filter(|l| l.direction == "TX").count();
                 let rx_resps = hardware_logs.iter().filter(|l| l.direction == "RX").count();

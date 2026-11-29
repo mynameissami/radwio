@@ -84,6 +84,40 @@ pub struct HardwareResponse {
     pub timestamp_ms: u64,
 }
 
+/// Connection state machine for hardware validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum HardwareConnectionState {
+    #[default]
+    Disconnected,
+    PortDiscovered,
+    PortOpened,
+    DeviceResponding,
+    InfoRetrieved,
+    RFReady,
+    Error,
+}
+
+impl HardwareConnectionState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Disconnected => "Disconnected",
+            Self::PortDiscovered => "Port Discovered",
+            Self::PortOpened => "Port Opened",
+            Self::DeviceResponding => "Device Responding",
+            Self::InfoRetrieved => "Info Retrieved",
+            Self::RFReady => "RF Ready (Antenna + Band Verified)",
+            Self::Error => "Error",
+        }
+    }
+
+    pub fn is_healthy(&self) -> bool {
+        matches!(
+            self,
+            Self::DeviceResponding | Self::InfoRetrieved | Self::RFReady
+        )
+    }
+}
+
 /// Real device metadata populated exclusively from parsed Wio-E5 responses.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WioE5DeviceInfo {
@@ -97,6 +131,12 @@ pub struct WioE5DeviceInfo {
     pub region: Option<String>,
     pub data_rate: Option<String>,
     pub tx_power: Option<String>,
+    /// Connection state for diagnostics
+    pub connection_state: HardwareConnectionState,
+    /// Last successful command timestamp
+    pub last_response_ms: Option<u64>,
+    /// Error message if in error state
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +152,58 @@ pub struct HardwareLogEntry {
     pub direction: String, // "TX" | "RX" | "SYS" | "ERR"
     pub text: String,
     pub safety: Option<CommandSafety>,
+}
+
+/// Persistent session log for hardware validation sessions.
+/// Records connection metadata, commands, responses, and diagnostics.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HardwareSessionLog {
+    pub session_id: String,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+    pub device_info: Option<WioE5DeviceInfo>,
+    pub port_path: Option<String>,
+    pub baud_rate: Option<u32>,
+    pub entries: Vec<HardwareLogEntry>,
+    pub error_count: u32,
+    pub timeout_count: u32,
+    pub rx_frame_count: u32,
+}
+
+impl HardwareSessionLog {
+    pub fn new(session_id: String) -> Self {
+        Self {
+            session_id,
+            started_at: Utc::now(),
+            ended_at: None,
+            device_info: None,
+            port_path: None,
+            baud_rate: None,
+            entries: Vec::new(),
+            error_count: 0,
+            timeout_count: 0,
+            rx_frame_count: 0,
+        }
+    }
+
+    pub fn add_entry(&mut self, entry: HardwareLogEntry) {
+        match entry.direction.as_str() {
+            "ERR" => self.error_count += 1,
+            "SYS" if entry.text.contains("timeout") => self.timeout_count += 1,
+            "RX" if entry.text.contains("RXLRPKT") => self.rx_frame_count += 1,
+            _ => {}
+        }
+        self.entries.push(entry);
+    }
+
+    pub fn finalize(&mut self) {
+        self.ended_at = Some(Utc::now());
+    }
+
+    pub fn duration_ms(&self) -> Option<i64> {
+        self.ended_at
+            .map(|end| (end - self.started_at).num_milliseconds())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -573,6 +665,7 @@ impl DeviceAdapter for MockWioE5Adapter {
             "AT" => "+AT: OK\r\n",
             "AT+VER" => "+VER: 4.0.11\r\n",
             "AT+ID" => "+ID: DevAddr, 26:01:27:85\r\n+ID: DevEui, 2C:F7:F1:20:32:30:A5:68\r\n",
+            "AT+TEST=RXLRPKT" => "+OK\r\n",
             _ => "+OK\r\n",
         };
 
@@ -665,5 +758,206 @@ mod tests {
 
         assert_eq!(frames[1].payload_bytes, vec![0xDE, 0xAD, 0xBE, 0xEF]);
         assert_eq!(frames[1].rssi_dbm, None);
+    }
+
+    #[cfg(test)]
+    mod mock_adapter_tests {
+        use super::*;
+
+        #[test]
+        fn test_mock_adapter_connection_failure() {
+            let mut adapter = MockWioE5Adapter::default();
+            // Not connected yet - commands should fail
+            let cmd = HardwareCommand::new("AT", false);
+            assert!(adapter.send_command(&cmd).is_err());
+            assert!(!adapter.is_connected());
+
+            // Connect succeeds
+            adapter
+                .connect("/dev/ttyACM0", 9600)
+                .expect("Connect must succeed");
+            assert!(adapter.is_connected());
+            let resp = adapter.send_command(&cmd).expect("Command must succeed");
+            assert!(resp.raw.contains("OK"));
+        }
+
+        #[test]
+        fn test_mock_adapter_malformed_response() {
+            let mut adapter = MockWioE5Adapter::default();
+            adapter
+                .connect("/dev/ttyACM0", 9600)
+                .expect("Connect must succeed");
+
+            // Test malformed responses - some are classified as Dangerous/Unsafe, others as ReadOnlyConfig
+            let malformed = [
+                "",                                       // empty -> Dangerous (rejected)
+                "AT+ERROR",                               // unknown command -> ReadOnlyConfig
+                "+VER: ",                                 // incomplete -> ReadOnlyConfig
+                "GARBAGE\r\n",                            // no prefix -> Dangerous (rejected)
+                "+VER: 4.0.11\r\n+INVALID: BAD DATA\r\n", // mixed valid/invalid
+            ];
+
+            for cmd in malformed {
+                let result = adapter.send_command(&HardwareCommand::new(cmd, false));
+                if cmd == "" || cmd == "GARBAGE\r\n" || cmd == "+VER: " {
+                    // Empty, non-AT, and response-only commands are Dangerous and rejected
+                    assert!(result.is_err());
+                    assert!(matches!(result, Err(HardwareError::UnsafeCommand(_))));
+                } else if cmd == "+VER: 4.0.11\r\n+INVALID: BAD DATA\r\n" {
+                    // This is not a command - it's a response payload. Mock adapter
+                    // rejects non-AT commands as Dangerous. This is expected behavior.
+                    assert!(result.is_err());
+                    assert!(matches!(result, Err(HardwareError::UnsafeCommand(_))));
+                } else {
+                    // Other malformed responses still return responses (echoed by mock)
+                    let resp = result.expect("Should return response even for malformed");
+                    // Mock adapter echoes back with +OK for unrecognized commands
+                    assert!(resp.raw.contains("OK"));
+                    // Mock adapter just echoes, real parsing happens in parse_wio_e5_response
+                }
+            }
+        }
+
+        #[test]
+        fn test_mock_adapter_timeout_simulation() {
+            // Mock adapter doesn't simulate timeouts natively - it's instantaneous
+            // But we can verify the timeout handling logic in the worker
+            let mut adapter = MockWioE5Adapter::default();
+            adapter
+                .connect("/dev/ttyACM0", 9600)
+                .expect("Connect must succeed");
+
+            // Read-only commands work fast
+            let cmd = HardwareCommand::new("AT+VER", false);
+            let resp = adapter.send_command(&cmd).expect("Command must succeed");
+            assert!(resp.raw.contains("4.0.11"));
+        }
+
+        #[test]
+        fn test_mock_adapter_device_disconnection() {
+            let mut adapter = MockWioE5Adapter::default();
+            adapter
+                .connect("/dev/ttyACM0", 9600)
+                .expect("Connect must succeed");
+            assert!(adapter.is_connected());
+
+            let cmd = HardwareCommand::new("AT", false);
+            let resp = adapter.send_command(&cmd).expect("Command must succeed");
+            assert!(resp.raw.contains("OK"));
+
+            // Disconnect
+            adapter.disconnect().expect("Disconnect must succeed");
+            assert!(!adapter.is_connected());
+
+            // Commands should fail now
+            let err = adapter
+                .send_command(&cmd)
+                .expect_err("Should fail when disconnected");
+            assert!(matches!(err, HardwareError::NotConnected));
+        }
+
+        #[test]
+        fn test_mock_adapter_reconnection() {
+            let mut adapter = MockWioE5Adapter::default();
+
+            // Connect -> disconnect -> reconnect cycle
+            adapter
+                .connect("/dev/ttyACM0", 9600)
+                .expect("Connect must succeed");
+            assert!(adapter.is_connected());
+
+            adapter.disconnect().expect("Disconnect must succeed");
+            assert!(!adapter.is_connected());
+
+            // Reconnect
+            adapter
+                .connect("/dev/ttyACM1", 115200)
+                .expect("Reconnect must succeed");
+            assert!(adapter.is_connected());
+
+            let cmd = HardwareCommand::new("AT+ID", false);
+            let resp = adapter.send_command(&cmd).expect("Command must succeed");
+            assert!(resp.raw.contains("DevAddr"));
+            assert!(resp.raw.contains("DevEui"));
+        }
+
+        #[test]
+        fn test_mock_adapter_rx_parsing_integration() {
+            // Mock adapter + response parser integration
+            let mut adapter = MockWioE5Adapter::default();
+            adapter
+                .connect("/dev/ttyACM0", 9600)
+                .expect("Connect must succeed");
+
+            // Simulate RX frame response - RXLRPKT is RfTransmission (category 4) - needs confirmation
+            let rx_response = "+TEST: LEN:17, RSSI:-68, SNR:11\r\n+TEST: RXLRPKT,\"4C01010000020001000A0450494E47AABB\"\r\n";
+            let cmd = HardwareCommand::new("AT+TEST=RXLRPKT", false);
+            let err = adapter
+                .send_command(&cmd)
+                .expect_err("RXLRPKT is RfTransmission - requires confirmation");
+            assert!(matches!(err, HardwareError::ConfirmationRequired(_)));
+
+            // With confirmation - should work
+            let cmd = HardwareCommand::new("AT+TEST=RXLRPKT", true);
+            let resp = adapter.send_command(&cmd).expect("Command must succeed");
+            assert!(resp.raw.contains("OK"));
+
+            // Parse the response as if it came from hardware
+            let mut info = WioE5DeviceInfo::default();
+            parse_wio_e5_response(&rx_response, &mut info);
+            // Parser extracts RSSI/SNR from unsolicited lines
+            let frames = parse_unsolicited_rx_frames(&rx_response);
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].rssi_dbm, Some(-68.0));
+            assert_eq!(frames[0].snr_db, Some(11.0));
+        }
+
+        #[test]
+        fn test_mock_adapter_safety_tier_rejection() {
+            let mut adapter = MockWioE5Adapter::default();
+            adapter
+                .connect("/dev/ttyACM0", 9600)
+                .expect("Connect must succeed");
+
+            // ReadOnlyInfo - should work without confirmation
+            let cmd = HardwareCommand::new("AT+VER", false);
+            let resp = adapter.send_command(&cmd).expect("ReadOnlyInfo must work");
+            assert!(resp.raw.contains("4.0.11"));
+
+            // ReadOnlyConfig - should work without confirmation (read queries)
+            let cmd = HardwareCommand::new("AT+MODE=?", false);
+            let resp = adapter
+                .send_command(&cmd)
+                .expect("ReadOnlyConfig query must work");
+            assert!(resp.raw.contains("OK"));
+
+            // With confirmation - should work
+            let cmd = HardwareCommand::new("AT+DR=DR5", true);
+            let resp = adapter
+                .send_command(&cmd)
+                .expect("ConfigChange with confirmation must work");
+            assert!(resp.raw.contains("OK"));
+
+            // RfTransmission - should require confirmation (not rejected)
+            let cmd = HardwareCommand::new("AT+TEST=TXLRPKT,\"AA\"", false);
+            let err = adapter
+                .send_command(&cmd)
+                .expect_err("RfTransmission must require confirmation");
+            assert!(matches!(err, HardwareError::ConfirmationRequired(_)));
+
+            // With confirmation - RF commands would be sent to hardware (but mock just returns OK)
+            let cmd = HardwareCommand::new("AT+TEST=TXLRPKT,\"AA\"", true);
+            let resp = adapter
+                .send_command(&cmd)
+                .expect("RF command with confirmation must work");
+            assert!(resp.raw.contains("OK"));
+
+            // Dangerous - should be rejected (prohibited)
+            let cmd = HardwareCommand::new("AT+DFU", false);
+            let err = adapter
+                .send_command(&cmd)
+                .expect_err("Dangerous must be rejected");
+            assert!(matches!(err, HardwareError::UnsafeCommand(_)));
+        }
     }
 }

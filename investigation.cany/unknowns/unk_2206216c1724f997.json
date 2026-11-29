@@ -1,0 +1,23 @@
+{
+  "id": "unk_2206216c1724f997",
+  "revision": 2,
+  "question": "Which of the missing Phase 10 features should be implemented first based on priority and dependencies?",
+  "severity": "medium",
+  "domain": "general",
+  "status": "investigating",
+  "probes": [
+    "UI Regional Band selection in SimulatorView",
+    "Live event/packet counters in simulator",
+    "Direct playback controls in simulator",
+    "HIL live session sync",
+    "PPK2 watch-mode",
+    "Extended layout tests",
+    "GitHub Actions CI",
+    "Release packaging"
+  ],
+  "evidence_for": [
+    "codebase_analysis"
+  ],
+  "evidence_against": [],
+  "resolution": "Starting with UI Regional Band selection in SimulatorView and direct playback controls, as they're the most visible UX improvements and have the clearest implementation path based on existing HardwareView patterns."
+}
