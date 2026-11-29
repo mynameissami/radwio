@@ -137,11 +137,10 @@ impl HardwareView {
                                         *on_connect_toggle = true;
                                     }
                                 }
-                                HardwareConnectionState::PortOpened => {
-                                    if secondary_button(ui, "Disconnect").clicked() {
+                                HardwareConnectionState::PortOpened
+                                    if secondary_button(ui, "Disconnect").clicked() => {
                                         *on_connect_toggle = true;
                                     }
-                                }
                                 _ => {}
                             }
                         });

@@ -12,10 +12,20 @@
 | **7** | **PPK2 Power Profiling** | CSV import (`ms`/`uA` scaling), interactive window drag integration, battery estimator, SQLite archive | ✅ Completed |
 | **8** | **Comparison & Export** | Saved experiment notes, side-by-side comparison, CSV/JSON/Markdown reports | ✅ Completed |
 | **9** | **Mesh Networking** | `NodeRole::Relay`, BFS multi-hop routing, partition loss, live mesh canvas links | ✅ Completed |
+| **10** | **Compliance, HIL Replay & Polish** | Regional band/duty-cycle enforcement, sim-vs-hardware RSSI/SNR comparison in Reports, UI/ergonomics fixes | ✅ Completed |
 
 ---
 
-## Verification Summary (Phases 0–9)
+## Phase 10 Notes
+
+- Regional bands: `EU868` (1% duty cycle), `US915` (none), `AS923` (1%), `AU915` (none); enforced via a sliding window in `SimulationConfig` and reported as `loss_breakdown.duty_cycle_exceeded`.
+- Hardware-in-the-loop: `HilComparison` in `radwio-analytics` compares simulated vs captured hardware RSSI/SNR, surfaced in `ReportsView`.
+- UI verified at 1280×720 and 1920×1080; toolbar wrapping and card grids equalized; pill positioning fix.
+- Cross-platform build support and a Windows/Linux CI matrix are tracked in `docs/BUILDING.md`.
+
+---
+
+## Verification Summary (Phases 0–10)
 
 - [x] Application compiles cleanly in debug and release modes (`cargo build --release --workspace`).
 - [x] All 8 workspace crates maintain strict architectural & provenance boundaries (`Simulation` / `Hardware` / `ImportedMeasurement`).

@@ -30,7 +30,8 @@ crossbeam-channel = "0.5"
 rand = "0.8"
 rand_chacha = "0.3"
 rusqlite = { version = "0.40", features = ["bundled"] }
-eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+# Linux-only windowing backends are enabled per-target in radwio-app/Cargo.toml.
+eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow"] }
 egui = "0.36.2"
 egui_extras = "0.36.2"
 

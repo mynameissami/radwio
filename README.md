@@ -2,7 +2,7 @@
 
 **radwio** is an advanced, engineering-focused native desktop application for simulating, monitoring, analyzing, and experimenting with LoRa & Wio-E5 communication networks.
 
-Developed in **Rust** with **egui / eframe**, it combines a configurable discrete-event software-defined network simulator with SQLite persistence, deep network analytics, real Linux POSIX serial integration with the **Seeed Studio Wio-E5 Development Kit**, and power measurement workflows for the **Nordic Power Profiler Kit II (PPK2)** via CSV import.
+Developed in **Rust** with **egui / eframe**, it combines a configurable discrete-event software-defined network simulator with SQLite persistence, deep network analytics, real serial integration with the **Seeed Studio Wio-E5 Development Kit** (POSIX on Linux, COM ports on Windows), and power measurement workflows for the **Nordic Power Profiler Kit II (PPK2)** via CSV import.
 
 ---
 
@@ -22,7 +22,8 @@ Developed in **Rust** with **egui / eframe**, it combines a configurable discret
   - Side-by-side experiment comparison, persistent experiment notes, and provenance-tagged CSV / JSON / Markdown report exports
 
 - **Real Wio-E5 Hardware Bridge**:
-  - Host OS `/sys/class/tty` discovery, non-blocking POSIX termios UART (`SerialWioE5Adapter`), unsolicited RX capture (`+TEST: RXLRPKT` / `+MSG`), and safety-gated AT commands (explicit regional band + 50-ohm antenna verification before guarded RF TX)
+  - Linux `/sys/class/tty` discovery with a non-blocking POSIX termios UART, plus Windows COM-port discovery and I/O via `serialport` (`SerialWioE5Adapter`)
+  - Unsolicited RX capture (`+TEST: RXLRPKT` / `+MSG`) and safety-gated AT commands (explicit regional band + 50-ohm antenna verification before guarded RF TX)
   - **Note**: This is a single-device bridge for packet reception and AT command interaction. Physical multi-node packet transmission is not yet validated.
 
 - **PPK2 Power Analysis (CSV Import)**:
@@ -58,9 +59,11 @@ crates/
 ### Prerequisites
 
 - **Rust 1.80+** (tested on Rust 1.99)
-- Standard development tools (`cargo`, `pkg-config`)
-- Linux display libraries (`libx11`, `libwayland`, `libudev`, `libasound2` on Debian/Ubuntu or Arch)
-- **Serial port access**: Your user must be in the `dialout` or `uucp` group (varies by distribution) to access `/dev/ttyUSB*` and `/dev/ttyACM*` without root
+- **Linux**: `pkg-config`, X11/Wayland development headers, `libudev`, `libasound2`; serial access requires membership in `dialout` or `uucp`
+- **Windows**: MSVC toolchain and Visual Studio Build Tools (C++ workload) for the bundled SQLite build
+- **macOS**: Xcode Command Line Tools
+
+Full platform details are in [docs/BUILDING.md](docs/BUILDING.md).
 
 ### Building and Testing
 
@@ -69,8 +72,8 @@ crates/
 cargo test --workspace
 
 # Check formatting and lints
-cargo fmt --check
-cargo clippy --workspace -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 
 # Build the release binary
 cargo build --release --workspace
@@ -78,6 +81,8 @@ cargo build --release --workspace
 # Launch radwio
 cargo run --release -p radwio-app --bin radwio
 ```
+
+One-command launch scripts are also available: `./scripts/run.sh` on Linux/macOS and `.\scripts\run.ps1` on Windows (PowerShell).
 
 ---
 
@@ -93,6 +98,7 @@ cargo test -p radwio-app --test simulation_flow
 
 ## 📜 Documentation
 
+- [Building and Running (Linux / Windows / macOS)](docs/BUILDING.md)
 - [PRD (Product Requirements Document)](docs/PRD.md)
 - [Software Architecture Document](docs/ARCHITECTURE.md)
 - [Development Roadmap](docs/ROADMAP.md)

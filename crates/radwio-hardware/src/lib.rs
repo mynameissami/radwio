@@ -5,11 +5,20 @@
 #[cfg(unix)]
 mod serial_unix;
 
+#[cfg(target_os = "windows")]
+mod serial_windows;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
+
+#[cfg(unix)]
+type PlatformSerialPort = serial_unix::UnixSerialPort;
+#[cfg(target_os = "windows")]
+type PlatformSerialPort = serial_windows::WindowsSerialPort;
 
 #[derive(Error, Debug)]
 pub enum HardwareError {
@@ -497,15 +506,44 @@ pub fn discover_serial_ports() -> Vec<SerialPortInfo> {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        match serialport::available_ports() {
+            Ok(discovered) => {
+                for port in discovered {
+                    let description = match &port.port_type {
+                        serialport::SerialPortType::UsbPort(info) => format!(
+                            "{} {}",
+                            info.manufacturer.as_deref().unwrap_or("USB"),
+                            info.product.as_deref().unwrap_or("Serial Port")
+                        ),
+                        serialport::SerialPortType::BluetoothPort => "Bluetooth Serial".into(),
+                        serialport::SerialPortType::PciPort => "PCI Serial Port".into(),
+                        serialport::SerialPortType::Unknown => "Serial Port".into(),
+                    };
+                    ports.push(SerialPortInfo {
+                        path: port.port_name.clone(),
+                        name: port.port_name,
+                        description,
+                    });
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Serial port discovery failed: {}", e);
+            }
+        }
+    }
+
     ports.sort_by(|a, b| a.path.cmp(&b.path));
     ports
 }
 
-/// Real POSIX serial hardware adapter for Wio-E5 Development Kit.
+/// Real serial hardware adapter for the Wio-E5 Development Kit.
+/// Uses POSIX termios on Unix and the `serialport` backend on Windows.
 #[derive(Default)]
 pub struct SerialWioE5Adapter {
-    #[cfg(unix)]
-    port: Option<serial_unix::UnixSerialPort>,
+    #[cfg(any(unix, target_os = "windows"))]
+    port: Option<PlatformSerialPort>,
     port_path: Option<String>,
 }
 
@@ -518,25 +556,25 @@ impl DeviceAdapter for SerialWioE5Adapter {
             ));
         }
 
-        #[cfg(unix)]
+        #[cfg(any(unix, target_os = "windows"))]
         {
-            let opened = serial_unix::UnixSerialPort::open(trimmed, baud_rate)?;
+            let opened = PlatformSerialPort::open(trimmed, baud_rate)?;
             self.port = Some(opened);
             self.port_path = Some(trimmed.to_string());
             Ok(())
         }
 
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             let _ = baud_rate;
             Err(HardwareError::SerialError(
-                "Serial UART adapter currently supports Linux/Unix hosts".into(),
+                "Serial UART adapter supports Linux/Unix and Windows hosts".into(),
             ))
         }
     }
 
     fn disconnect(&mut self) -> Result<(), HardwareError> {
-        #[cfg(unix)]
+        #[cfg(any(unix, target_os = "windows"))]
         {
             self.port = None;
         }
@@ -545,11 +583,11 @@ impl DeviceAdapter for SerialWioE5Adapter {
     }
 
     fn is_connected(&self) -> bool {
-        #[cfg(unix)]
+        #[cfg(any(unix, target_os = "windows"))]
         {
             self.port.is_some()
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             false
         }
@@ -572,9 +610,9 @@ impl DeviceAdapter for SerialWioE5Adapter {
             ));
         }
 
-        #[cfg(unix)]
+        #[cfg(any(unix, target_os = "windows"))]
         {
-            let port = self.port.as_ref().ok_or(HardwareError::NotConnected)?;
+            let port = self.port.as_mut().ok_or(HardwareError::NotConnected)?;
             let wire = format!("{}\r\n", command.raw.trim());
             port.write_all(wire.as_bytes())?;
             let raw_resp = port.read_response(Duration::from_millis(1000))?;
@@ -589,16 +627,16 @@ impl DeviceAdapter for SerialWioE5Adapter {
             })
         }
 
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             Err(HardwareError::NotConnected)
         }
     }
 
     fn poll_unsolicited(&mut self) -> Result<Option<HardwareResponse>, HardwareError> {
-        #[cfg(unix)]
+        #[cfg(any(unix, target_os = "windows"))]
         {
-            let Some(port) = self.port.as_ref() else {
+            let Some(port) = self.port.as_mut() else {
                 return Ok(None);
             };
             let Some(raw) = port.try_read_nonblocking()? else {
@@ -615,7 +653,7 @@ impl DeviceAdapter for SerialWioE5Adapter {
             }))
         }
 
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, target_os = "windows")))]
         {
             Ok(None)
         }
@@ -740,7 +778,11 @@ mod tests {
     #[test]
     fn test_real_serial_missing_port_returns_honest_error() {
         let mut serial = SerialWioE5Adapter::default();
-        let res = serial.connect("/dev/radwio_nonexistent_port_999", 9600);
+        #[cfg(target_os = "windows")]
+        let missing_port = "COM9999";
+        #[cfg(not(target_os = "windows"))]
+        let missing_port = "/dev/radwio_nonexistent_port_999";
+        let res = serial.connect(missing_port, 9600);
         assert!(res.is_err());
         assert!(!serial.is_connected());
     }
@@ -799,7 +841,7 @@ mod tests {
 
             for cmd in malformed {
                 let result = adapter.send_command(&HardwareCommand::new(cmd, false));
-                if cmd == "" || cmd == "GARBAGE\r\n" || cmd == "+VER: " {
+                if cmd.is_empty() || cmd == "GARBAGE\r\n" || cmd == "+VER: " {
                     // Empty, non-AT, and response-only commands are Dangerous and rejected
                     assert!(result.is_err());
                     assert!(matches!(result, Err(HardwareError::UnsafeCommand(_))));
@@ -904,9 +946,9 @@ mod tests {
 
             // Parse the response as if it came from hardware
             let mut info = WioE5DeviceInfo::default();
-            parse_wio_e5_response(&rx_response, &mut info);
+            parse_wio_e5_response(rx_response, &mut info);
             // Parser extracts RSSI/SNR from unsolicited lines
-            let frames = parse_unsolicited_rx_frames(&rx_response);
+            let frames = parse_unsolicited_rx_frames(rx_response);
             assert_eq!(frames.len(), 1);
             assert_eq!(frames[0].rssi_dbm, Some(-68.0));
             assert_eq!(frames[0].snr_db, Some(11.0));

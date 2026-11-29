@@ -1,7 +1,8 @@
-# Rust / Cargo
+# Rust / Cargo (Cargo.lock is committed for reproducible builds)
 /target/
+/dist/
+**/target/
 **/*.rs.bk
-Cargo.lock
 
 # IDEs and editors
 .idea/
@@ -23,7 +24,7 @@ Desktop.ini
 .env.*
 !.env.example
 
-# Local configuration and temporary files
+# Local temporary files
 *.tmp
 *.bak
 
@@ -33,27 +34,8 @@ Desktop.ini
 *.db-wal
 *.db-shm
 
-# Rust build artifacts
-/target/
-**/target/
-
 # Test artifacts
-tests/**/tmp*
-tests/**/capture*
-tests/**/*.png
-tests/**/*.jpg
-
-# Backup files
-*~
-*.bak
-*.swp
-
-# macOS
-.DS_Store
-
-# Windows
-Thumbs.db
-Desktop.ini
-
-# Linux
-*~
+**/tests/tmp*
+**/tests/capture*
+**/tests/*.png
+**/tests/*.jpg

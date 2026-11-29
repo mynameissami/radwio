@@ -1,4 +1,5 @@
 mod app;
+mod paths;
 mod worker;
 
 use crossbeam_channel::unbounded;
@@ -19,14 +20,15 @@ fn main() -> eframe::Result<()> {
 
     tracing::info!("Initializing radwio v0.1.0...");
 
-    let db_path = "radwio.db";
+    let db_path = paths::default_db_path();
+    tracing::info!("Using database at {}", db_path);
 
     // Setup worker thread channels
     let (tx_worker, rx_worker_cmd) = unbounded();
     let (tx_resp, rx_worker_resp) = unbounded();
 
     // Spawn background simulation & serial hardware worker threads
-    let _worker_handle = SimulationWorker::spawn(rx_worker_cmd, tx_resp, db_path);
+    let _worker_handle = SimulationWorker::spawn(rx_worker_cmd, tx_resp, &db_path);
 
     // Native desktop window configuration
     let native_options = eframe::NativeOptions {

@@ -1,4 +1,4 @@
-name: CI/CD
+name: CI
 
 on:
   push:
@@ -6,58 +6,75 @@ on:
   pull_request:
     branches: [master]
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  test:
-    name: Test, Format, and Lint
-    runs-on: ubuntu-latest
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
+        uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: stable
-          components: clippy, rustfmt
+          components: rustfmt, clippy
 
-      - name: Cache cargo registry
-        uses: actions/cache@v3
-        with:
-          path: ~/.cargo/registry
-          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.toml') }}
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
 
-      - name: Cache cargo index
-        uses: actions/cache@v3
-        with:
-          path: ~/.cargo/git
-          key: cargo-index-${{ runner.os }}-${{ hashFiles('Cargo.toml') }}
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libwayland-dev libudev-dev libasound2-dev
 
-      - name: cargo fmt --check
-        run: cargo fmt --check
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
-      - name: cargo clippy
+      - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: cargo test
+      - name: Test
         run: cargo test --workspace
 
-  package:
-    name: Build Release
-    needs: test
-    runs-on: ubuntu-latest
+  release:
+    name: Release build (${{ matrix.os }})
+    needs: verify
     if: github.ref == 'refs/heads/master'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libwayland-dev libudev-dev libasound2-dev
 
       - name: Build release binary
-        run: cargo build --release --workspace
+        run: cargo build --release -p radwio-app --bin radwio
 
-      - name: Upload release artifact
+      - name: Upload binary
         uses: actions/upload-artifact@v4
         with:
-          name: radwio-release
-          path: target/release/
+          name: radwio-${{ runner.os }}
+          path: |
+            target/release/radwio
+            target/release/radwio.exe
+          if-no-files-found: error

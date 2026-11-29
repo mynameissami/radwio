@@ -603,10 +603,10 @@ impl SimulationWorker {
                                 HardwareConnectionState::DeviceResponding;
                         }
                     }
-                    HardwareConnectionState::DeviceResponding => {
-                        if !device_info.mode.is_none() && !device_info.region.is_none() {
-                            device_info.connection_state = HardwareConnectionState::InfoRetrieved;
-                        }
+                    HardwareConnectionState::DeviceResponding
+                        if !device_info.mode.is_none() && !device_info.region.is_none() =>
+                    {
+                        device_info.connection_state = HardwareConnectionState::InfoRetrieved;
                     }
                     _ => {}
                 }
