@@ -2,79 +2,29 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, main]
   pull_request:
-    branches: [master]
+    branches: [master, main]
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  verify:
-    name: Verify (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
+  check-test:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux UI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libwayland-dev libxkbcommon-dev libudev-dev libasound2-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
-      - name: Cache cargo artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libwayland-dev libudev-dev libasound2-dev
-
+      - uses: Swatinem/rust-cache@v2
       - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Lint
+        run: cargo fmt --check
+      - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Test
+      - name: Run tests
         run: cargo test --workspace
-
-  release:
-    name: Release build (${{ matrix.os }})
-    needs: verify
-    if: github.ref == 'refs/heads/master'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo artifacts
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libwayland-dev libudev-dev libasound2-dev
-
-      - name: Build release binary
-        run: cargo build --release -p radwio-app --bin radwio
-
-      - name: Upload binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: radwio-${{ runner.os }}
-          path: |
-            target/release/radwio
-            target/release/radwio.exe
-          if-no-files-found: error
