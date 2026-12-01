@@ -37,7 +37,7 @@ impl TopToolbar {
                     .color(p.text_primary),
             );
             ui.label(
-                RichText::new("v0.1.0")
+                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                     .size(11.0)
                     .family(egui::FontFamily::Monospace)
                     .color(p.text_disabled),

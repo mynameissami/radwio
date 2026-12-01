@@ -372,7 +372,7 @@ mod tests {
                         ui,
                         &mut db_path,
                         &crate::views::settings::UpdateInfo {
-                            current_version: "v0.1.0".to_string(),
+                            current_version: format!("v{}", env!("CARGO_PKG_VERSION")).to_string(),
                             latest_version: "".to_string(),
                             error: None,
                         },

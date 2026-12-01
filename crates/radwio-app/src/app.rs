@@ -1317,7 +1317,7 @@ impl eframe::App for RadwioApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("radwio v0.1.0")
+                            RichText::new(format!("radwio v{}", env!("CARGO_PKG_VERSION")))
                                 .size(10.5)
                                 .color(p.text_disabled),
                         );
