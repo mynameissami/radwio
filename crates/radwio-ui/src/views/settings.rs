@@ -1,4 +1,4 @@
-// SettingsView — DB path, theme info
+// SettingsView — DB path, theme info, and update checking
 
 use crate::theme::Theme;
 use crate::widgets::{card, section_header, status_pill, Status};
@@ -7,7 +7,7 @@ use egui::{RichText, Ui};
 pub struct SettingsView;
 
 impl SettingsView {
-    pub fn show(ui: &mut Ui, db_path: &mut String) {
+    pub fn show(ui: &mut Ui, db_path: &mut String, update_info: &UpdateInfo) {
         let p = Theme::p();
         ui.vertical(|ui| {
             ui.add_space(8.0);
@@ -18,7 +18,7 @@ impl SettingsView {
                         .strong()
                         .color(p.text_primary),
                 );
-                status_pill(ui, "v0.1.0", Status::Neutral);
+                status_pill(ui, &update_info.current_version, Status::Neutral);
             });
             ui.add_space(24.0);
 
@@ -51,6 +51,40 @@ impl SettingsView {
                         .color(p.text_secondary),
                 );
             });
+
+            // Update checking section
+            ui.add_space(8.0);
+            card(ui, |ui| {
+                section_header(ui, "", "Update", None);
+                ui.label(
+                    RichText::new("Check for newer releases on GitHub")
+                        .size(12.0)
+                        .color(p.text_secondary),
+                );
+                ui.add_space(6.0);
+                if ui.button("Check for updates").clicked() {
+                    // The update logic is handled in the app; this is just a placeholder
+                    // for the UI state.
+                };
+                ui.add_space(6.0);
+                if !update_info.latest_version.is_empty() {
+                    let status = if update_info.latest_version == update_info.current_version {
+                        Status::Neutral
+                    } else {
+                        Status::Accent
+                    };
+                    status_pill(ui, &format!("Available: {}", update_info.latest_version), status);
+                }
+                if let Some(ref error) = update_info.error {
+                    ui.label(RichText::new(format!("Error: {error}")).color(p.text_secondary));
+                }
+            });
         });
     }
+}
+
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub error: Option<String>,
 }

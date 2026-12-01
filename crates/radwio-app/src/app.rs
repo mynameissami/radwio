@@ -1,22 +1,86 @@
+use crate::updates::{check_for_update, REPOSITORY};
 use chrono::Local;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui::{self, RichText};
-use radwio_analytics::{NetworkAnalytics, PacketStats};
+use radwio_analytics::{NetworkAnalytics, PacketStats, PingSample};
 use radwio_domain::prelude::*;
-use radwio_hardware::{HardwareLogEntry, SerialPortInfo, WioE5DeviceInfo};
+use radwio_hardware::{
+    DeviceProfile, HardwareLogEntry, HardwareSessionLog, SerialPortInfo, WioE5DeviceInfo,
+};
 use radwio_import::{PPK2Dataset, PowerSample};
 use radwio_simulation::SimulationConfig;
 use radwio_storage::SavedPowerDataset;
 use radwio_ui::prelude::*;
+use radwio_ui::views::settings::{SettingsView, UpdateInfo};
 use std::collections::HashMap;
+
 use std::time::Instant;
 
 use crate::worker::{WorkerCommand, WorkerResponse};
 
+fn sim_packet_csv_header() -> &'static str {
+    "id,seq,created_ms,completed_ms,src,dst,sf,airtime_ms,status,source,rssi_dbm,snr_db,payload\n"
+}
+
+fn sim_packet_csv_row(pk: &Packet) -> String {
+    format!(
+        "{},{},{},{},{},{},SF{},{:.2},{:?},{},{},{},\"{}\"\n",
+        pk.id,
+        pk.header.sequence_number,
+        pk.created_at_ms,
+        pk.completed_at_ms
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+        pk.header.source_id.0,
+        pk.header.destination_id.0,
+        pk.header.spreading_factor.value(),
+        pk.header.airtime_ms,
+        pk.status,
+        pk.source.as_str(),
+        pk.rssi_dbm.map(|v| format!("{:.1}", v)).unwrap_or_default(),
+        pk.snr_db.map(|v| format!("{:.1}", v)).unwrap_or_default(),
+        pk.payload_preview.replace('"', "\"\""),
+    )
+}
+
+fn hardware_rx_csv_header() -> &'static str {
+    "id,seq,created_ms,src,dst,hop_count,status,source,rssi_dbm,snr_db,payload\n"
+}
+
+fn hardware_rx_csv_row(pk: &Packet) -> String {
+    format!(
+        "{},{},{},{},{},{},{:?},{},{},{},\"{}\"\n",
+        pk.id,
+        pk.header.sequence_number,
+        pk.created_at_ms,
+        pk.header.source_id.0,
+        pk.header.destination_id.0,
+        pk.hop_count,
+        pk.status,
+        pk.source.as_str(),
+        pk.rssi_dbm.map(|v| format!("{:.1}", v)).unwrap_or_default(),
+        pk.snr_db.map(|v| format!("{:.1}", v)).unwrap_or_default(),
+        pk.payload_preview.replace('"', "\"\""),
+    )
+}
+
+fn hardware_log_csv_header() -> &'static str {
+    "timestamp,direction,safety,source,text\n"
+}
+
+fn hardware_log_csv_row(entry: &HardwareLogEntry) -> String {
+    format!(
+        "{},{},{},Hardware,\"{}\"\n",
+        entry.timestamp.to_rfc3339(),
+        entry.direction,
+        entry.safety.map(|s| s.label()).unwrap_or("System"),
+        entry.text.trim().replace('"', "\"\""),
+    )
+}
+
 pub struct RadwioApp {
     // Navigation & Layout
     pub navigation: NavigationSection,
-    #[allow(dead_code)]
     pub bottom_tab: BottomTab,
     pub playback: PlaybackState,
     pub speed_factor: f64,
@@ -45,6 +109,10 @@ pub struct RadwioApp {
     pub selected_inject_node_id: Option<NodeId>,
     pub inject_payload: String,
     pub filters: AnalyzerFilters,
+    pub comm_test: CommTestState,
+    pub comm_tx_next_at: Option<Instant>,
+    pub ping_pending: Option<(u32, Instant, String)>,
+    pub ping_remaining: u32,
 
     // Experiment Metadata
     pub seed: u64,
@@ -64,12 +132,31 @@ pub struct RadwioApp {
     pub discovered_ports: Vec<SerialPortInfo>,
     pub device_info: WioE5DeviceInfo,
     pub hardware_logs: Vec<HardwareLogEntry>,
+    pub hardware_session: HardwareSessionLog,
     pub hardware_error: Option<String>,
     pub hw_command_input: String,
     pub hw_pending_confirmation: Option<String>,
     pub hw_regional_band: String,
     pub hw_antenna_verified: bool,
+    pub hw_device_profile: DeviceProfile,
+    pub applied_rf_band: String,
+    pub applied_rf_antenna_verified: bool,
     pub hardware_packets: Vec<Packet>,
+    pub hardware_events: Vec<SimulationEventRecord>,
+    pub hw_event_seq: u64,
+
+    // Secondary Hardware Node (Dual Wio-E5 support)
+    pub secondary_hardware_connected: bool,
+    pub secondary_serial_port: String,
+    pub secondary_device_info: WioE5DeviceInfo,
+    pub secondary_hardware_logs: Vec<HardwareLogEntry>,
+    pub secondary_hardware_session: HardwareSessionLog,
+    pub secondary_hardware_error: Option<String>,
+    pub active_hw_node_target: usize,
+    pub node1_test_mode_armed: bool,
+    pub node2_test_mode_armed: bool,
+    pub node1_rx_armed: bool,
+    pub node2_rx_armed: bool,
 
     // Real PPK2 Dataset State
     pub ppk2_csv_path: String,
@@ -89,6 +176,13 @@ pub struct RadwioApp {
     pub db_path: String,
     pub tx_worker: Sender<WorkerCommand>,
     pub rx_worker: Receiver<WorkerResponse>,
+
+    // Update checking
+    pub latest_github_version: Option<String>,
+    pub update_check_error: Option<String>,
+    #[allow(dead_code)]
+    pub show_update_dialog: bool,
+    pub last_update_check: std::time::Instant,
 }
 
 impl RadwioApp {
@@ -110,6 +204,7 @@ impl RadwioApp {
             last_frame_time: Instant::now(),
             virtual_time_ms: 0,
             accumulated_advance_ms: 0.0,
+            last_update_check: Instant::now(),
             topology,
             sim_config: SimulationConfig::default(),
             active_transmissions: HashMap::new(),
@@ -122,6 +217,10 @@ impl RadwioApp {
             selected_inject_node_id: Some(NodeId(2)),
             inject_payload: "CMD:PING".to_string(),
             filters: AnalyzerFilters::default(),
+            comm_test: CommTestState::default(),
+            comm_tx_next_at: None,
+            ping_pending: None,
+            ping_remaining: 0,
             seed: 1337,
             batch_event_count: 100,
             current_exp_name: "Star Network Run".to_string(),
@@ -137,12 +236,32 @@ impl RadwioApp {
             discovered_ports: Vec::new(),
             device_info: WioE5DeviceInfo::default(),
             hardware_logs: Vec::new(),
+            hardware_session: HardwareSessionLog::default(),
             hardware_error: None,
             hw_command_input: String::new(),
             hw_pending_confirmation: None,
             hw_regional_band: "Unspecified — Check Local Allocation".to_string(),
             hw_antenna_verified: false,
+            hw_device_profile: DeviceProfile::default(),
+            applied_rf_band: String::new(),
+            applied_rf_antenna_verified: false,
             hardware_packets: Vec::new(),
+            latest_github_version: None,
+            update_check_error: None,
+            show_update_dialog: false,
+            hardware_events: Vec::new(),
+            hw_event_seq: 0,
+            secondary_hardware_connected: false,
+            secondary_serial_port: String::new(),
+            secondary_device_info: WioE5DeviceInfo::default(),
+            secondary_hardware_logs: Vec::new(),
+            secondary_hardware_session: HardwareSessionLog::default(),
+            secondary_hardware_error: None,
+            active_hw_node_target: 0,
+            node1_test_mode_armed: false,
+            node2_test_mode_armed: false,
+            node1_rx_armed: false,
+            node2_rx_armed: false,
             ppk2_csv_path: String::new(),
             ppk2_device_name: "Unspecified Device".to_string(),
             ppk2_supply_voltage_v: 3.3,
@@ -231,36 +350,563 @@ impl RadwioApp {
                             self.serial_port = first.path.clone();
                         }
                     }
+                    if self.secondary_serial_port.is_empty() {
+                        if let Some(second) = ports.get(1) {
+                            self.secondary_serial_port = second.path.clone();
+                        }
+                    }
                     self.discovered_ports = ports;
                 }
                 WorkerResponse::HardwareStateUpdate {
                     connected,
                     device_info,
                     logs,
+                    session,
                     error,
                 } => {
                     self.hardware_connected = connected;
                     self.device_info = device_info;
                     self.hardware_logs = logs;
+                    self.hardware_session = session;
                     self.hardware_error = error;
-                    // Update topology to reflect hardware state: single Wio-E5 node
-                    if connected {
-                        let mut topo = NetworkTopology::new(NodeId(1));
-                        topo.nodes
-                            .insert(NodeId(1), Node::new_end_node(1, "Wio-E5", (350.0, 250.0)));
-                        topo.is_mesh = false;
-                        self.topology = topo;
-                    } else {
-                        // Revert to default star when disconnected
-                        self.topology = NetworkTopology::create_default_star();
+                    if !connected {
+                        self.applied_rf_band.clear();
+                        self.applied_rf_antenna_verified = false;
+                        self.node1_test_mode_armed = false;
+                        self.node1_rx_armed = false;
                     }
+                    self.rebuild_hardware_topology();
+                }
+                WorkerResponse::SecondaryHardwareStateUpdate {
+                    connected,
+                    device_info,
+                    logs,
+                    session,
+                    error,
+                } => {
+                    self.secondary_hardware_connected = connected;
+                    self.secondary_device_info = device_info;
+                    self.secondary_hardware_logs = logs;
+                    self.secondary_hardware_session = session;
+                    self.secondary_hardware_error = error;
+                    if !connected {
+                        self.node2_test_mode_armed = false;
+                        self.node2_rx_armed = false;
+                    }
+                    self.rebuild_hardware_topology();
                 }
                 WorkerResponse::HardwareRxPackets(pkts) => {
+                    for pk in &pkts {
+                        self.record_hw_event(SimulationEvent::PacketReceived {
+                            packet_id: pk.id,
+                            source_id: pk.header.source_id,
+                            destination_id: pk.header.destination_id,
+                            rssi_dbm: pk.rssi_dbm.unwrap_or(0.0),
+                            snr_db: pk.snr_db.unwrap_or(0.0),
+                            timestamp_ms: pk.created_at_ms,
+                        });
+                    }
                     self.hardware_packets.extend(pkts);
+                    if !self.is_simulation_mode {
+                        self.stats = PacketStats::compute_from_packets(&self.hardware_packets);
+                    }
                 }
                 WorkerResponse::Error(err) => {
                     tracing::error!("Worker error: {}", err);
                 }
+            }
+        }
+    }
+
+    fn record_hw_event(&mut self, event: SimulationEvent) {
+        self.hw_event_seq += 1;
+        self.hardware_events.push(SimulationEventRecord {
+            seq_id: self.hw_event_seq,
+            event,
+            source_category: DataSource::Hardware,
+            recorded_at: chrono::Utc::now(),
+        });
+    }
+
+    fn rf_cfg_command(&self) -> String {
+        let freq_mhz = if self.hw_regional_band.starts_with("US915")
+            || self.hw_regional_band.starts_with("AU915")
+        {
+            915
+        } else if self.hw_regional_band.starts_with("AS923") {
+            923
+        } else if self.hw_regional_band.starts_with("IN865") {
+            865
+        } else if self.hw_regional_band.starts_with("CN470") {
+            470
+        } else {
+            868
+        };
+        format!("AT+TEST=RFCFG,{},SF7,125,8,8,14,ON,OFF,OFF", freq_mhz)
+    }
+
+    fn arm_node_test_mode(&mut self, is_node1: bool, start_rx: bool) {
+        let rf_cfg = self.rf_cfg_command();
+        let send_cmd = |cmd: String| {
+            if is_node1 {
+                let _ = self.tx_worker.send(WorkerCommand::SendHardwareCommand {
+                    raw: cmd,
+                    confirmed: true,
+                });
+            } else {
+                let _ = self
+                    .tx_worker
+                    .send(WorkerCommand::SendSecondaryHardwareCommand {
+                        raw: cmd,
+                        confirmed: true,
+                    });
+            }
+        };
+        let was_rx = if is_node1 {
+            self.node1_rx_armed
+        } else {
+            self.node2_rx_armed
+        };
+        if was_rx {
+            send_cmd("AT".to_string());
+            if is_node1 {
+                self.node1_rx_armed = false;
+            } else {
+                self.node2_rx_armed = false;
+            }
+        }
+        let already_test = if is_node1 {
+            self.node1_test_mode_armed
+        } else {
+            self.node2_test_mode_armed
+        };
+        if !already_test {
+            send_cmd("AT+MODE=TEST".to_string());
+            send_cmd(rf_cfg);
+            if is_node1 {
+                self.node1_test_mode_armed = true;
+            } else {
+                self.node2_test_mode_armed = true;
+            }
+        }
+        if start_rx {
+            send_cmd("AT+TEST=RXLRPKT".to_string());
+            if is_node1 {
+                self.node1_rx_armed = true;
+            } else {
+                self.node2_rx_armed = true;
+            }
+        }
+    }
+
+    fn send_comm_packet(&mut self, seq: u32, bytes: &[u8]) {
+        let now_label = Local::now().format("%H:%M:%S").to_string();
+        let preview = String::from_utf8_lossy(bytes).into_owned();
+        if self.is_simulation_mode {
+            let src_id = self
+                .topology
+                .end_nodes()
+                .first()
+                .map(|n| n.id)
+                .unwrap_or(NodeId(2));
+            let _ = self
+                .tx_worker
+                .send(WorkerCommand::InjectPacket(src_id, preview.clone()));
+            self.comm_test.tx_history.push(TxHistoryEntry {
+                seq,
+                payload_preview: preview,
+                status: "Injected (Sim)".to_string(),
+                timestamp_label: now_label,
+                error: None,
+            });
+        } else if !self.hardware_connected && !self.secondary_hardware_connected {
+            self.comm_test.tx_history.push(TxHistoryEntry {
+                seq,
+                payload_preview: preview,
+                status: "Failed".to_string(),
+                timestamp_label: now_label,
+                error: Some("No Wio-E5 hardware connected".to_string()),
+            });
+        } else {
+            let use_node1 = self.hardware_connected && self.comm_test.node1_role.can_tx();
+            let use_node2 = !use_node1
+                && self.secondary_hardware_connected
+                && self.comm_test.node2_role.can_tx();
+
+            if !use_node1 && !use_node2 {
+                self.comm_test.tx_history.push(TxHistoryEntry {
+                    seq,
+                    payload_preview: preview,
+                    status: "Blocked".to_string(),
+                    timestamp_label: now_label,
+                    error: Some("Connected Wio-E5 node(s) set to RX-only mode".to_string()),
+                });
+                return;
+            }
+
+            let (supports_raw_lora_test, supports_lorawan_at, readiness) = if use_node1 {
+                (
+                    self.device_info.capabilities.supports_raw_lora_test,
+                    self.device_info.capabilities.supports_lorawan_at,
+                    radwio_hardware::evaluate_rf_readiness(
+                        &self.device_info,
+                        &self.hw_regional_band,
+                        self.hw_antenna_verified,
+                    ),
+                )
+            } else {
+                (
+                    self.secondary_device_info
+                        .capabilities
+                        .supports_raw_lora_test,
+                    self.secondary_device_info.capabilities.supports_lorawan_at,
+                    radwio_hardware::evaluate_rf_readiness(
+                        &self.secondary_device_info,
+                        &self.hw_regional_band,
+                        self.hw_antenna_verified,
+                    ),
+                )
+            };
+            if !supports_raw_lora_test && !supports_lorawan_at {
+                self.comm_test.tx_history.push(TxHistoryEntry {
+                    seq,
+                    payload_preview: preview,
+                    status: "Blocked".to_string(),
+                    timestamp_label: now_label,
+                    error: Some("Device capabilities do not support TX commands".to_string()),
+                });
+                return;
+            }
+            if !readiness.ready {
+                self.comm_test.tx_history.push(TxHistoryEntry {
+                    seq,
+                    payload_preview: preview,
+                    status: "Blocked (RF Gate)".to_string(),
+                    timestamp_label: now_label,
+                    error: Some(readiness.blockers.join("; ")),
+                });
+                return;
+            }
+
+            let is_safe_str = bytes
+                .iter()
+                .all(|&b| (32..127).contains(&b) && b != b'"' && b != b',' && b != b'\\');
+            let hex_upper: String = bytes.iter().map(|b| format!("{:02X}", b)).collect();
+            if supports_raw_lora_test {
+                // Ensure TX node is in TEST mode (and leaves RX if listening)
+                self.arm_node_test_mode(use_node1, false);
+                // Ensure peer RX node (if connected & RX-capable) is listening in RXLRPKT
+                if self.comm_test.continuous_rx_enabled {
+                    if use_node1
+                        && self.secondary_hardware_connected
+                        && self.comm_test.node2_role.can_rx()
+                        && self
+                            .secondary_device_info
+                            .capabilities
+                            .supports_raw_lora_test
+                        && !self.node2_rx_armed
+                    {
+                        self.arm_node_test_mode(false, true);
+                    } else if !use_node1
+                        && self.hardware_connected
+                        && self.comm_test.node1_role.can_rx()
+                        && self.device_info.capabilities.supports_raw_lora_test
+                        && !self.node1_rx_armed
+                    {
+                        self.arm_node_test_mode(true, true);
+                    }
+                }
+            }
+
+            let cmd = if supports_raw_lora_test {
+                if is_safe_str {
+                    format!("AT+TEST=TXLRSTR,\"{}\"", preview)
+                } else {
+                    format!("AT+TEST=TXLRPKT,\"{}\"", hex_upper)
+                }
+            } else {
+                format!("AT+MSGHEX=\"{}\"", hex_upper)
+            };
+            if use_node1 {
+                self.node1_rx_armed = false;
+                let _ = self.tx_worker.send(WorkerCommand::SendHardwareCommand {
+                    raw: cmd,
+                    confirmed: true,
+                });
+            } else {
+                self.node2_rx_armed = false;
+                let _ = self
+                    .tx_worker
+                    .send(WorkerCommand::SendSecondaryHardwareCommand {
+                        raw: cmd,
+                        confirmed: true,
+                    });
+            }
+            let node_label = if use_node1 {
+                "Wio-Node-1"
+            } else {
+                "Wio-Node-2"
+            };
+            self.comm_test.tx_history.push(TxHistoryEntry {
+                seq,
+                payload_preview: preview,
+                status: format!("Sent ({})", node_label),
+                timestamp_label: now_label,
+                error: None,
+            });
+            self.record_hw_event(SimulationEvent::TransmissionStarted {
+                packet_id: PacketId::new_v4(),
+                source_id: if use_node1 { NodeId(1) } else { NodeId(2) },
+                destination_id: if use_node1 { NodeId(2) } else { NodeId(1) },
+                airtime_ms: 0.0,
+                timestamp_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+            });
+        }
+    }
+
+    fn drive_comm_test_and_ping(&mut self) {
+        let rf_ready = self.hw_antenna_verified
+            && self.hw_regional_band != "Unspecified — Check Local Allocation";
+
+        if self.comm_test.apply_node1_role {
+            self.comm_test.apply_node1_role = false;
+            self.record_hw_event(SimulationEvent::NodeStatusChanged {
+                node_id: NodeId(1),
+                old_status: NodeStatus::Active,
+                new_status: if self.comm_test.node1_role.can_rx() {
+                    NodeStatus::Active
+                } else {
+                    NodeStatus::Sleeping
+                },
+                timestamp_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+            });
+            if self.hardware_connected && self.device_info.capabilities.supports_raw_lora_test {
+                if self.comm_test.node1_role.can_rx() {
+                    self.arm_node_test_mode(true, true);
+                } else if self.node1_rx_armed {
+                    let _ = self.tx_worker.send(WorkerCommand::SendHardwareCommand {
+                        raw: "AT".to_string(),
+                        confirmed: false,
+                    });
+                    self.node1_rx_armed = false;
+                }
+            } else {
+                self.node1_rx_armed = false;
+            }
+        }
+        if self.comm_test.apply_node2_role {
+            self.comm_test.apply_node2_role = false;
+            self.record_hw_event(SimulationEvent::NodeStatusChanged {
+                node_id: NodeId(2),
+                old_status: NodeStatus::Active,
+                new_status: if self.comm_test.node2_role.can_rx() {
+                    NodeStatus::Active
+                } else {
+                    NodeStatus::Sleeping
+                },
+                timestamp_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+            });
+            if self.secondary_hardware_connected
+                && self
+                    .secondary_device_info
+                    .capabilities
+                    .supports_raw_lora_test
+            {
+                if self.comm_test.node2_role.can_rx() {
+                    self.arm_node_test_mode(false, true);
+                } else if self.node2_rx_armed {
+                    let _ = self
+                        .tx_worker
+                        .send(WorkerCommand::SendSecondaryHardwareCommand {
+                            raw: "AT".to_string(),
+                            confirmed: false,
+                        });
+                    self.node2_rx_armed = false;
+                }
+            } else {
+                self.node2_rx_armed = false;
+            }
+        }
+
+        if rf_ready && self.comm_test.continuous_rx_enabled {
+            if self.hardware_connected
+                && self.comm_test.node1_role.can_rx()
+                && !self.comm_test.node1_role.can_tx()
+                && self.device_info.capabilities.supports_raw_lora_test
+                && !self.node1_rx_armed
+            {
+                self.arm_node_test_mode(true, true);
+            }
+            if self.secondary_hardware_connected
+                && self.comm_test.node2_role.can_rx()
+                && (!self.comm_test.node2_role.can_tx() || self.hardware_connected)
+                && self
+                    .secondary_device_info
+                    .capabilities
+                    .supports_raw_lora_test
+                && !self.node2_rx_armed
+            {
+                self.arm_node_test_mode(false, true);
+            }
+        }
+        if self.comm_test.trigger_clear_history {
+            self.comm_test.trigger_clear_history = false;
+            self.comm_test.tx_history.clear();
+            self.comm_test.ping_samples.clear();
+            self.comm_test.expected_packets_override = None;
+        }
+        if self.comm_test.trigger_stop_burst {
+            self.comm_test.trigger_stop_burst = false;
+            self.comm_test.burst_remaining = 0;
+            self.comm_tx_next_at = None;
+        }
+        if self.comm_test.trigger_send_once {
+            self.comm_test.trigger_send_once = false;
+            if let Ok(bytes) = self.comm_test.decoded_payload() {
+                let seq = self.comm_test.next_seq;
+                self.comm_test.next_seq = self.comm_test.next_seq.saturating_add(1);
+                self.send_comm_packet(seq, &bytes);
+            }
+        }
+        if self.comm_test.trigger_start_burst {
+            self.comm_test.trigger_start_burst = false;
+            self.comm_test.burst_remaining = self.comm_test.packet_count;
+            self.comm_test.expected_packets_override = Some(self.comm_test.packet_count as u64);
+            self.comm_tx_next_at = Some(Instant::now());
+        }
+        if self.comm_test.burst_remaining > 0 {
+            if let Some(due) = self.comm_tx_next_at {
+                if Instant::now() >= due {
+                    if let Ok(bytes) = self.comm_test.decoded_payload() {
+                        let seq = self.comm_test.next_seq;
+                        self.comm_test.next_seq = self.comm_test.next_seq.saturating_add(1);
+                        self.send_comm_packet(seq, &bytes);
+                    }
+                    self.comm_test.burst_remaining -= 1;
+                    if self.comm_test.burst_remaining > 0 {
+                        self.comm_tx_next_at = Some(
+                            Instant::now()
+                                + std::time::Duration::from_millis(self.comm_test.interval_ms),
+                        );
+                    } else {
+                        self.comm_tx_next_at = None;
+                    }
+                }
+            }
+        }
+
+        if self.comm_test.trigger_run_ping {
+            self.comm_test.trigger_run_ping = false;
+            self.ping_remaining = self.comm_test.ping_count;
+            self.comm_test.ping_in_flight = true;
+        }
+
+        if let Some((seq, sent_at, ref token)) = self.ping_pending.clone() {
+            let active_pkts = if self.is_simulation_mode {
+                &self.packets
+            } else {
+                &self.hardware_packets
+            };
+            let matched = active_pkts.iter().any(|pk| {
+                pk.payload_preview.contains(token)
+                    && (pk.status == PacketStatus::Delivered || pk.source == DataSource::Hardware)
+            });
+            if matched {
+                let rtt_ms = sent_at.elapsed().as_secs_f64() * 1000.0;
+                self.comm_test.ping_samples.push(PingSample {
+                    seq,
+                    sent_at_ms: self.virtual_time_ms,
+                    rtt_ms: Some(rtt_ms),
+                    timed_out: false,
+                    failed: false,
+                    error: None,
+                });
+                self.ping_pending = None;
+            } else if sent_at.elapsed().as_millis() as u64 >= self.comm_test.ping_timeout_ms {
+                self.comm_test.ping_samples.push(PingSample {
+                    seq,
+                    sent_at_ms: self.virtual_time_ms,
+                    rtt_ms: None,
+                    timed_out: true,
+                    failed: false,
+                    error: Some("Ping timed out".to_string()),
+                });
+                self.ping_pending = None;
+            }
+        }
+
+        if self.ping_pending.is_none() && self.ping_remaining > 0 {
+            let seq = self.comm_test.next_seq;
+            self.comm_test.next_seq = self.comm_test.next_seq.saturating_add(1);
+            let token = format!("PING:{}", seq);
+            self.send_comm_packet(seq, token.as_bytes());
+            if let Some(last) = self.comm_test.tx_history.last() {
+                if let Some(ref err) = last.error {
+                    self.comm_test.ping_samples.push(PingSample {
+                        seq,
+                        sent_at_ms: self.virtual_time_ms,
+                        rtt_ms: None,
+                        timed_out: false,
+                        failed: true,
+                        error: Some(err.clone()),
+                    });
+                } else {
+                    self.ping_pending = Some((seq, Instant::now(), token));
+                    // Switch ping sender into RXLRPKT to listen for PONG reply (matching Wio-E5 Studio)
+                    if !self.is_simulation_mode
+                        && self.hardware_connected
+                        && self.comm_test.node1_role.can_tx()
+                        && self.device_info.capabilities.supports_raw_lora_test
+                    {
+                        self.arm_node_test_mode(true, true);
+                    }
+                }
+            }
+            self.ping_remaining -= 1;
+            if self.ping_remaining == 0 && self.ping_pending.is_none() {
+                self.comm_test.ping_in_flight = false;
+            }
+        } else if self.ping_pending.is_none() && self.ping_remaining == 0 {
+            self.comm_test.ping_in_flight = false;
+        }
+    }
+
+    fn rebuild_hardware_topology(&mut self) {
+        match (self.hardware_connected, self.secondary_hardware_connected) {
+            (true, true) => {
+                let mut topo = NetworkTopology::new(NodeId(1));
+                topo.nodes.insert(
+                    NodeId(1),
+                    Node::new_gateway(1, "Wio-Node-1", (240.0, 250.0)),
+                );
+                topo.nodes.insert(
+                    NodeId(2),
+                    Node::new_end_node(2, "Wio-Node-2", (460.0, 250.0)),
+                );
+                topo.is_mesh = false;
+                topo.rebuild_links();
+                self.topology = topo;
+            }
+            (true, false) => {
+                let mut topo = NetworkTopology::new(NodeId(1));
+                topo.nodes.insert(
+                    NodeId(1),
+                    Node::new_end_node(1, "Wio-Node-1", (350.0, 250.0)),
+                );
+                topo.is_mesh = false;
+                self.topology = topo;
+            }
+            (false, true) => {
+                let mut topo = NetworkTopology::new(NodeId(2));
+                topo.nodes.insert(
+                    NodeId(2),
+                    Node::new_end_node(2, "Wio-Node-2", (350.0, 250.0)),
+                );
+                topo.is_mesh = false;
+                self.topology = topo;
+            }
+            (false, false) => {
+                self.topology = NetworkTopology::create_default_star();
             }
         }
     }
@@ -273,25 +919,9 @@ impl RadwioApp {
         let stamp = Local::now().format("%Y%m%d_%H%M%S");
         if self.is_simulation_mode {
             let path = format!("exports/sim_packets_{}.csv", stamp);
-            let mut csv = String::from("id,seq,created_ms,completed_ms,src,dst,sf,airtime_ms,status,rssi_dbm,snr_db,payload\n");
+            let mut csv = String::from(sim_packet_csv_header());
             for pk in &self.packets {
-                csv.push_str(&format!(
-                    "{},{},{},{},{},{},SF{},{:.2},{:?},{},{},\"{}\"\n",
-                    pk.id,
-                    pk.header.sequence_number,
-                    pk.created_at_ms,
-                    pk.completed_at_ms
-                        .map(|v| v.to_string())
-                        .unwrap_or_default(),
-                    pk.header.source_id.0,
-                    pk.header.destination_id.0,
-                    pk.header.spreading_factor.value(),
-                    pk.header.airtime_ms,
-                    pk.status,
-                    pk.rssi_dbm.map(|v| format!("{:.1}", v)).unwrap_or_default(),
-                    pk.snr_db.map(|v| format!("{:.1}", v)).unwrap_or_default(),
-                    pk.payload_preview.replace('"', "\"\""),
-                ));
+                csv.push_str(&sim_packet_csv_row(pk));
             }
             match std::fs::write(&path, csv) {
                 Ok(()) => self.export_status = Some(format!("Exported CSV -> {}", path)),
@@ -301,15 +931,9 @@ impl RadwioApp {
             let mut exported_paths = Vec::new();
             if !self.hardware_logs.is_empty() {
                 let path = format!("exports/hardware_logs_{}.csv", stamp);
-                let mut csv = String::from("timestamp,direction,safety,text\n");
+                let mut csv = String::from(hardware_log_csv_header());
                 for entry in &self.hardware_logs {
-                    csv.push_str(&format!(
-                        "{},{},{},\"{}\"\n",
-                        entry.timestamp.to_rfc3339(),
-                        entry.direction,
-                        entry.safety.map(|s| s.label()).unwrap_or("System"),
-                        entry.text.trim().replace('"', "\"\""),
-                    ));
+                    csv.push_str(&hardware_log_csv_row(entry));
                 }
                 if let Err(e) = std::fs::write(&path, csv) {
                     self.export_status = Some(format!("Export failed: {}", e));
@@ -319,23 +943,9 @@ impl RadwioApp {
             }
             if !self.hardware_packets.is_empty() {
                 let path = format!("exports/hardware_rx_packets_{}.csv", stamp);
-                let mut csv = String::from(
-                    "id,seq,created_ms,src,dst,hop_count,status,rssi_dbm,snr_db,payload\n",
-                );
+                let mut csv = String::from(hardware_rx_csv_header());
                 for pk in &self.hardware_packets {
-                    csv.push_str(&format!(
-                        "{},{},{},{},{},{},{:?},{},{},\"{}\"\n",
-                        pk.id,
-                        pk.header.sequence_number,
-                        pk.created_at_ms,
-                        pk.header.source_id.0,
-                        pk.header.destination_id.0,
-                        pk.hop_count,
-                        pk.status,
-                        pk.rssi_dbm.map(|v| format!("{:.1}", v)).unwrap_or_default(),
-                        pk.snr_db.map(|v| format!("{:.1}", v)).unwrap_or_default(),
-                        pk.payload_preview.replace('"', "\"\""),
-                    ));
+                    csv.push_str(&hardware_rx_csv_row(pk));
                 }
                 if let Err(e) = std::fs::write(&path, csv) {
                     self.export_status = Some(format!("Export failed: {}", e));
@@ -531,7 +1141,16 @@ impl eframe::App for RadwioApp {
         let p = Theme::p();
         Theme::apply_to_ctx(ctx);
 
+        // Periodic update check (once per ~5 seconds, throttled by wall-clock)
+        let now = std::time::Instant::now();
+        if now.duration_since(self.last_update_check).as_secs_f64() >= 5.0 {
+            self.last_update_check = now;
+            // Fire-and-forget; the result is surfaced in Settings / About.
+            let _ = check_for_update(env!("CARGO_PKG_VERSION"), REPOSITORY);
+        }
+
         self.poll_worker_responses();
+        self.drive_comm_test_and_ping();
 
         let now = Instant::now();
         let delta_secs = now.duration_since(self.last_frame_time).as_secs_f64();
@@ -547,6 +1166,12 @@ impl eframe::App for RadwioApp {
                 let _ = self.tx_worker.send(WorkerCommand::AdvanceTime(step_ms));
             }
             ctx.request_repaint();
+        } else if self.hardware_connected
+            || self.secondary_hardware_connected
+            || self.comm_test.burst_remaining > 0
+            || self.comm_test.ping_in_flight
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
 
         let mut on_reset = false;
@@ -743,7 +1368,33 @@ impl eframe::App for RadwioApp {
                 });
         }
 
-        // 5. CENTRAL PANEL: Active Workspace
+        // 5. BOTTOM PANEL: Packet stream / event log / diagnostics
+        egui::Panel::bottom("bottom_panel")
+            .resizable(true)
+            .default_size(190.0)
+            .min_size(90.0)
+            .show(ui, |ui| {
+                let active_packets = if self.is_simulation_mode {
+                    &self.packets
+                } else {
+                    &self.hardware_packets
+                };
+                let active_events = if self.is_simulation_mode {
+                    &self.events
+                } else {
+                    &self.hardware_events
+                };
+                BottomPanel::show(
+                    ui,
+                    &mut self.bottom_tab,
+                    active_packets,
+                    active_events,
+                    self.is_simulation_mode,
+                    &mut self.selected_packet_id,
+                );
+            });
+
+        // 6. CENTRAL PANEL: Active Workspace
         egui::CentralPanel::default().show(ui, |ui| match self.navigation {
             NavigationSection::Dashboard => {
                 DashboardView::show(
@@ -756,11 +1407,17 @@ impl eframe::App for RadwioApp {
                     self.virtual_time_ms,
                     self.playback == PlaybackState::Running,
                     self.hardware_connected,
+                    self.secondary_hardware_connected,
                     self.is_simulation_mode,
+                    self.sim_config.regional_band,
+                    self.sim_config.enforce_duty_cycle,
+                    self.hw_device_profile,
                     &mut self.serial_port,
                     &self.discovered_ports,
                     &self.device_info,
+                    &self.secondary_device_info,
                     &self.hardware_logs,
+                    &self.secondary_hardware_logs,
                     self.hardware_error.as_deref(),
                     self.ppk2_dataset.as_ref(),
                     &mut self.metrics_time_range,
@@ -802,6 +1459,9 @@ impl eframe::App for RadwioApp {
                     &mut self.speed_factor,
                     &mut self.sim_config,
                     &mut self.playback,
+                    self.events.len(),
+                    self.packets.len(),
+                    &mut on_reset,
                     &mut on_config_changed,
                     &mut on_step_once,
                     &mut on_reseed,
@@ -872,7 +1532,7 @@ impl eframe::App for RadwioApp {
                 } else {
                     (
                         self.hardware_packets.as_slice(),
-                        &[][..],
+                        self.hardware_events.as_slice(),
                         DataSource::Hardware,
                     )
                 };
@@ -885,6 +1545,7 @@ impl eframe::App for RadwioApp {
                     data_source,
                     &mut self.filters,
                     &mut self.selected_packet_id,
+                    &mut self.comm_test,
                 );
             }
             NavigationSection::Experiments => {
@@ -927,6 +1588,8 @@ impl eframe::App for RadwioApp {
                 }
             }
             NavigationSection::Hardware => {
+                let mut on_hw2_connect_toggle = false;
+                let mut on_hw2_send_cmd: Option<(String, bool)> = None;
                 HardwareView::show(
                     ui,
                     self.hardware_connected,
@@ -934,7 +1597,9 @@ impl eframe::App for RadwioApp {
                     &mut self.baud_rate,
                     &self.discovered_ports,
                     &self.device_info,
+                    &mut self.hw_device_profile,
                     &self.hardware_logs,
+                    &self.hardware_session,
                     &mut self.hw_command_input,
                     &mut self.hw_pending_confirmation,
                     &mut self.hw_regional_band,
@@ -944,7 +1609,39 @@ impl eframe::App for RadwioApp {
                     &mut on_hw_refresh_ports,
                     &mut on_hw_send_cmd,
                     &mut on_hw_clear_logs,
+                    self.secondary_hardware_connected,
+                    &mut self.secondary_serial_port,
+                    &self.secondary_device_info,
+                    &self.secondary_hardware_logs,
+                    &self.secondary_hardware_session,
+                    self.secondary_hardware_error.as_deref(),
+                    &mut self.active_hw_node_target,
+                    &mut on_hw2_connect_toggle,
+                    &mut on_hw2_send_cmd,
                 );
+                if on_hw2_connect_toggle {
+                    if self.secondary_hardware_connected {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::DisconnectSecondaryHardware);
+                    } else {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::ConnectSecondaryHardware {
+                                port: self.secondary_serial_port.clone(),
+                                baud_rate: self.baud_rate,
+                            });
+                    }
+                }
+                if let Some((cmd, confirmed)) = on_hw2_send_cmd {
+                    let _ = self
+                        .tx_worker
+                        .send(WorkerCommand::SendSecondaryHardwareCommand {
+                            raw: cmd,
+                            confirmed,
+                        });
+                    self.hw_command_input.clear();
+                }
             }
             NavigationSection::PowerAnalysis => {
                 let mut on_save_ds = false;
@@ -1037,8 +1734,11 @@ impl eframe::App for RadwioApp {
                 ReportsView::show(
                     ui,
                     self.is_simulation_mode,
+                    self.sim_config.regional_band,
+                    self.sim_config.enforce_duty_cycle,
                     &self.stats,
                     active_packets,
+                    &self.hardware_packets,
                     &self.hardware_logs,
                     self.ppk2_dataset.as_ref(),
                     self.export_status.as_deref(),
@@ -1057,7 +1757,15 @@ impl eframe::App for RadwioApp {
                 }
             }
             NavigationSection::Settings => {
-                SettingsView::show(ui, &mut self.db_path);
+                SettingsView::show(
+                    ui,
+                    &mut self.db_path,
+                    &UpdateInfo {
+                        current_version: env!("CARGO_PKG_VERSION").to_string(),
+                        latest_version: self.latest_github_version.clone().unwrap_or_default(),
+                        error: self.update_check_error.clone(),
+                    },
+                );
             }
         });
 
@@ -1126,13 +1834,34 @@ impl eframe::App for RadwioApp {
         if on_hw_connect_toggle {
             if self.hardware_connected {
                 self.hw_antenna_verified = false;
+                self.applied_rf_band.clear();
+                self.applied_rf_antenna_verified = false;
                 let _ = self.tx_worker.send(WorkerCommand::DisconnectHardware);
             } else {
+                // Arm the stored verification state first so the connect path can
+                // derive RFReady from the responses it receives.
+                self.applied_rf_band = self.hw_regional_band.clone();
+                self.applied_rf_antenna_verified = self.hw_antenna_verified;
+                let _ = self.tx_worker.send(WorkerCommand::SetRfVerification {
+                    regional_band: self.hw_regional_band.clone(),
+                    antenna_verified: self.hw_antenna_verified,
+                });
                 let _ = self.tx_worker.send(WorkerCommand::ConnectHardware {
                     port: self.serial_port.clone(),
                     baud_rate: self.baud_rate,
                 });
             }
+        }
+        if self.hardware_connected
+            && (self.hw_regional_band != self.applied_rf_band
+                || self.hw_antenna_verified != self.applied_rf_antenna_verified)
+        {
+            self.applied_rf_band = self.hw_regional_band.clone();
+            self.applied_rf_antenna_verified = self.hw_antenna_verified;
+            let _ = self.tx_worker.send(WorkerCommand::SetRfVerification {
+                regional_band: self.hw_regional_band.clone(),
+                antenna_verified: self.hw_antenna_verified,
+            });
         }
         if on_hw_query_info {
             let _ = self.tx_worker.send(WorkerCommand::QueryHardwareInfo);
@@ -1147,5 +1876,55 @@ impl eframe::App for RadwioApp {
         if on_hw_clear_logs {
             let _ = self.tx_worker.send(WorkerCommand::ClearHardwareLogs);
         }
+    }
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::*;
+    use chrono::Utc;
+
+    #[test]
+    fn packet_csv_rows_include_explicit_provenance() {
+        let cfg = RadioConfiguration::default();
+        let sim = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            1,
+            "sim",
+            &cfg,
+            100,
+            DataSource::Simulation,
+        );
+        let hw = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            2,
+            "hw",
+            &cfg,
+            200,
+            DataSource::Hardware,
+        );
+
+        assert!(sim_packet_csv_header().contains("source"));
+        let sim_row = sim_packet_csv_row(&sim);
+        assert!(sim_row.contains(",Simulation,"), "row: {sim_row}");
+
+        assert!(hardware_rx_csv_header().contains("source"));
+        let hw_row = hardware_rx_csv_row(&hw);
+        assert!(hw_row.contains(",Hardware,"), "row: {hw_row}");
+    }
+
+    #[test]
+    fn hardware_log_csv_rows_include_provenance() {
+        let entry = HardwareLogEntry {
+            timestamp: Utc::now(),
+            direction: "RX".to_string(),
+            text: "+RXLRPKT".to_string(),
+            safety: None,
+        };
+        assert!(hardware_log_csv_header().contains("source"));
+        let row = hardware_log_csv_row(&entry);
+        assert!(row.contains(",Hardware,"), "row: {row}");
     }
 }

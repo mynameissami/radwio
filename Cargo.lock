@@ -1389,6 +1389,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "minreq"
+version = "2.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05015102dad0f7d61691ca347e9d9d9006685a64aefb3d79eecf62665de2153d"
+
+[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2075,7 +2081,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radwio-analytics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "radwio-domain",
  "serde",
@@ -2083,12 +2089,13 @@ dependencies = [
 
 [[package]]
 name = "radwio-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "crossbeam-channel",
  "eframe",
  "egui",
+ "minreq",
  "radwio-analytics",
  "radwio-domain",
  "radwio-hardware",
@@ -2104,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "radwio-domain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2115,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "radwio-hardware"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "libc",
@@ -2128,7 +2135,7 @@ dependencies = [
 
 [[package]]
 name = "radwio-import"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "radwio-domain",
  "serde",
@@ -2137,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "radwio-simulation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "radwio-domain",
@@ -2150,7 +2157,7 @@ dependencies = [
 
 [[package]]
 name = "radwio-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "radwio-domain",
@@ -2163,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "radwio-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "crossbeam-channel",

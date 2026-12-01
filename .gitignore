@@ -34,6 +34,9 @@ Desktop.ini
 *.db-wal
 *.db-shm
 
+# Hardware session logs (auto-generated)
+hardware_sessions/
+
 # Test artifacts
 **/tests/tmp*
 **/tests/capture*

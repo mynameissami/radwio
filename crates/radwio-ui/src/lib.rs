@@ -17,7 +17,7 @@ pub mod prelude {
     pub use crate::theme::Theme;
     pub use crate::toolbar::{PlaybackState, TopToolbar};
     pub use crate::views::{
-        analyzer::{AnalyzerFilters, AnalyzerView},
+        analyzer::{AnalyzerFilters, AnalyzerView, CommTestState, TxHistoryEntry, WioRadioRole},
         dashboard::DashboardView,
         experiments::ExperimentsView,
         hardware::HardwareView,
@@ -72,6 +72,7 @@ mod tests {
         let mut nav = NavigationSection::Dashboard;
         let mut filters = AnalyzerFilters::default();
         let mut selected_pkt = None;
+        let mut comm_test = CommTestState::default();
 
         let mut output = ctx.run_ui(raw_input, |ui| {
             let p = Theme::p();
@@ -121,10 +122,16 @@ mod tests {
                     0,
                     false,
                     false,
+                    false,
                     is_sim_mode,
+                    RegionalBand::EU868,
+                    false,
+                    radwio_hardware::DeviceProfile::default(),
                     &mut serial_port,
                     &[],
                     &device_info,
+                    &device_info,
+                    &[],
                     &[],
                     None,
                     None,
@@ -150,6 +157,7 @@ mod tests {
                     DataSource::Hardware,
                     &mut filters,
                     &mut selected_pkt,
+                    &mut comm_test,
                 );
             });
         });
@@ -200,5 +208,178 @@ mod tests {
             );
         }
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn test_all_views_and_dual_wio_nodes_render_at_1280x720_and_1920x1080() {
+        use radwio_hardware::{DeviceProfile, HardwareSessionLog, SerialPortInfo};
+        use radwio_simulation::SimulationConfig;
+
+        for (w, h) in [(1280.0_f32, 720.0_f32), (1920.0_f32, 1080.0_f32)] {
+            let ctx = egui::Context::default();
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::Vec2::new(w, h),
+                )),
+                ..Default::default()
+            };
+
+            let mut playback = PlaybackState::Paused;
+            let mut topology = NetworkTopology::create_default_star();
+            let stats = PacketStats::default();
+            let active_tx: HashMap<PacketId, Packet> = HashMap::new();
+            let mut seed = 42_u64;
+            let mut speed = 1.0_f64;
+            let mut sim_cfg = SimulationConfig::default();
+            let mut batch_cnt = 100_usize;
+            let mut sel_inj = Some(NodeId(2));
+            let mut payload = "PING".to_string();
+            let mut port1 = "/dev/ttyUSB0".to_string();
+            let mut port2 = "/dev/ttyUSB1".to_string();
+            let mut baud = 9600_u32;
+            let ports = vec![
+                SerialPortInfo {
+                    path: "/dev/ttyUSB0".to_string(),
+                    name: "ttyUSB0".to_string(),
+                    description: "Wio-E5 #1".to_string(),
+                },
+                SerialPortInfo {
+                    path: "/dev/ttyUSB1".to_string(),
+                    name: "ttyUSB1".to_string(),
+                    description: "Wio-E5 #2".to_string(),
+                },
+            ];
+            let info = WioE5DeviceInfo::default();
+            let mut profile = DeviceProfile::default();
+            let mut cmd_in = String::new();
+            let mut pending = None;
+            let mut band = "EU868 (863–870 MHz)".to_string();
+            let mut ant_ok = false;
+            let mut active_target = 0_usize;
+            let mut csv_path = String::new();
+            let mut dev_name = String::new();
+            let mut supply_v = 3.3_f64;
+            let mut notes = String::new();
+            let mut ds = None;
+            let mut ds_err = None;
+            let mut win_sel = None;
+            let mut batt = 1200.0_f64;
+            let mut db_path = "radwio.db".to_string();
+
+            let mut output = ctx.run_ui(raw_input, |ui| {
+                Theme::apply_to_ctx(ui.ctx());
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let (mut b0, mut b1, mut b2, mut b3, mut b4) =
+                        (false, false, false, false, false);
+                    let mut sw_preset = None;
+                    let mut inj_out = None;
+                    SimulatorView::show(
+                        ui,
+                        &mut seed,
+                        &mut speed,
+                        &mut sim_cfg,
+                        &mut playback,
+                        0,
+                        0,
+                        &mut b0,
+                        &mut b1,
+                        &mut b2,
+                        &mut b3,
+                        &mut b4,
+                        &mut batch_cnt,
+                        &mut topology,
+                        &mut sw_preset,
+                        &mut sel_inj,
+                        &mut payload,
+                        &mut inj_out,
+                    );
+
+                    let (mut c0, mut c1, mut c2, mut c3) = (false, false, false, false);
+                    let mut send1 = None;
+                    let mut send2 = None;
+                    let session = HardwareSessionLog::default();
+                    let secondary_session = HardwareSessionLog::default();
+                    HardwareView::show(
+                        ui,
+                        false,
+                        &mut port1,
+                        &mut baud,
+                        &ports,
+                        &info,
+                        &mut profile,
+                        &[],
+                        &session,
+                        &mut cmd_in,
+                        &mut pending,
+                        &mut band,
+                        &mut ant_ok,
+                        None,
+                        &mut c0,
+                        &mut c1,
+                        &mut send1,
+                        &mut c2,
+                        false,
+                        &mut port2,
+                        &info,
+                        &[],
+                        &secondary_session,
+                        None,
+                        &mut active_target,
+                        &mut c3,
+                        &mut send2,
+                    );
+
+                    let (mut r0, mut r1, mut r2) = (false, false, false);
+                    ReportsView::show(
+                        ui,
+                        true,
+                        sim_cfg.regional_band,
+                        sim_cfg.enforce_duty_cycle,
+                        &stats,
+                        &[],
+                        &[],
+                        &[],
+                        None,
+                        None,
+                        &mut r0,
+                        &mut r1,
+                        &mut r2,
+                    );
+
+                    let mut p_save = false;
+                    let mut p_load = None;
+                    let mut p_del = None;
+                    PowerView::show(
+                        ui,
+                        &mut csv_path,
+                        &mut dev_name,
+                        &mut supply_v,
+                        &mut notes,
+                        &mut ds,
+                        &mut ds_err,
+                        &mut win_sel,
+                        &mut batt,
+                        &[],
+                        &mut p_save,
+                        &mut p_load,
+                        &mut p_del,
+                    );
+
+                    let mut sel_node = None;
+                    TopologyView::show(ui, &mut topology, &mut sel_node, &active_tx, 0);
+                    SettingsView::show(
+                        ui,
+                        &mut db_path,
+                        &crate::views::settings::UpdateInfo {
+                            current_version: "v0.1.0".to_string(),
+                            latest_version: "".to_string(),
+                            error: None,
+                        },
+                    );
+                });
+            });
+            output.textures_delta.clear();
+        }
     }
 }

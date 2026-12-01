@@ -1,5 +1,6 @@
 mod app;
 mod paths;
+mod updates;
 mod worker;
 
 use crossbeam_channel::unbounded;
@@ -18,7 +19,7 @@ fn main() -> eframe::Result<()> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    tracing::info!("Initializing radwio v0.1.0...");
+    tracing::info!("Initializing radwio v{}...", env!("CARGO_PKG_VERSION"));
 
     let db_path = paths::default_db_path();
     tracing::info!("Using database at {}", db_path);
