@@ -21,10 +21,16 @@ impl UnixSerialPort {
             )
         };
         if fd < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                return Err(HardwareError::PermissionDenied(format!(
+                    "Permission denied opening {} (add user to dialout/uucp group): {}",
+                    port_path, err
+                )));
+            }
             return Err(HardwareError::SerialError(format!(
                 "Failed to open {}: {}",
-                port_path,
-                std::io::Error::last_os_error()
+                port_path, err
             )));
         }
 

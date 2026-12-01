@@ -272,6 +272,7 @@ impl SimulationEngine {
                             payload_text,
                             &radio_cfg,
                             now_ms,
+                            DataSource::Simulation,
                         );
                         pkt.status = PacketStatus::Lost;
                         pkt.retry_attempt = retry_attempt;
@@ -320,6 +321,7 @@ impl SimulationEngine {
                     payload_text,
                     &radio_cfg,
                     now_ms,
+                    DataSource::Simulation,
                 );
                 pkt.status = PacketStatus::Lost;
                 pkt.retry_attempt = retry_attempt;
@@ -353,6 +355,7 @@ impl SimulationEngine {
             payload_text.clone(),
             &radio_cfg,
             now_ms,
+            DataSource::Simulation,
         );
         packet.retry_attempt = retry_attempt;
         packet.hop_count = hop_count;

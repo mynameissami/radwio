@@ -164,6 +164,7 @@ impl ExperimentsView {
                                                 DataSource::ImportedMeasurement => {
                                                     Provenance::ImportedMeasurement
                                                 }
+                                                DataSource::Inferred => Provenance::Inferred,
                                             };
                                             provenance_badge(ui, prov);
                                         } else {

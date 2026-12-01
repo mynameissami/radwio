@@ -9,6 +9,7 @@ mod serial_unix;
 mod serial_windows;
 
 use chrono::{DateTime, Utc};
+use radwio_domain::prelude::RegionalBand;
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -26,12 +27,16 @@ pub enum HardwareError {
     NotConnected,
     #[error("Serial port error: {0}")]
     SerialError(String),
+    #[error("Permission denied on serial port: {0}")]
+    PermissionDenied(String),
     #[error("Command timed out: {0}")]
     Timeout(String),
     #[error("Unsupported or unsafe command: {0}")]
     UnsafeCommand(String),
     #[error("Confirmation required for guarded command: {0}")]
     ConfirmationRequired(String),
+    #[error("RF gate not armed: {0}")]
+    RfGateNotReady(String),
     #[error("Hardware parsing error: {0}")]
     ParseError(String),
 }
@@ -127,6 +132,131 @@ impl HardwareConnectionState {
     }
 }
 
+/// Hardware device profile for multi-device support.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum DeviceProfile {
+    #[default]
+    WioE5AtFirmware,
+    WioE5Mini,
+    WioE5RestrictedAt,
+    GenericLoRaAt,
+    CustomProfile,
+}
+
+impl DeviceProfile {
+    pub fn all() -> &'static [DeviceProfile] {
+        &[
+            DeviceProfile::WioE5AtFirmware,
+            DeviceProfile::WioE5Mini,
+            DeviceProfile::WioE5RestrictedAt,
+            DeviceProfile::GenericLoRaAt,
+            DeviceProfile::CustomProfile,
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::WioE5AtFirmware => "Wio-E5 Dev Kit (AT)",
+            Self::WioE5Mini => "Wio-E5 Mini (AT)",
+            Self::WioE5RestrictedAt => "Wio-E5 Restricted AT",
+            Self::GenericLoRaAt => "Generic LoRa AT",
+            Self::CustomProfile => "Custom Profile",
+        }
+    }
+
+    pub fn default_baud_rate(&self) -> u32 {
+        match self {
+            Self::WioE5AtFirmware | Self::WioE5Mini | Self::WioE5RestrictedAt => 9600,
+            Self::GenericLoRaAt | Self::CustomProfile => 115200,
+        }
+    }
+
+    pub fn default_capabilities(&self) -> DeviceCapabilities {
+        match self {
+            Self::WioE5AtFirmware | Self::WioE5Mini => DeviceCapabilities::default(),
+            Self::WioE5RestrictedAt => DeviceCapabilities::restricted_at(),
+            Self::GenericLoRaAt => DeviceCapabilities {
+                supports_raw_lora_test: false,
+                supports_p2p_rx: false,
+                ..DeviceCapabilities::default()
+            },
+            Self::CustomProfile => DeviceCapabilities::default(),
+        }
+    }
+}
+
+/// Capabilities supported by a connected device & firmware version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceCapabilities {
+    pub supports_firmware_query: bool,
+    pub supports_dev_eui: bool,
+    pub supports_lorawan_at: bool,
+    pub supports_raw_lora_test: bool,
+    pub supports_p2p_rx: bool,
+    pub max_tx_power_dbm: i8,
+    pub supported_bauds: Vec<u32>,
+}
+
+impl Default for DeviceCapabilities {
+    fn default() -> Self {
+        Self {
+            supports_firmware_query: true,
+            supports_dev_eui: true,
+            supports_lorawan_at: true,
+            supports_raw_lora_test: true,
+            supports_p2p_rx: true,
+            max_tx_power_dbm: 22,
+            supported_bauds: vec![9600, 19200, 38400, 57600, 115200],
+        }
+    }
+}
+
+impl DeviceCapabilities {
+    pub fn restricted_at() -> Self {
+        Self {
+            supports_firmware_query: true,
+            supports_dev_eui: true,
+            supports_lorawan_at: true,
+            supports_raw_lora_test: false,
+            supports_p2p_rx: false,
+            max_tx_power_dbm: 14,
+            supported_bauds: vec![9600, 115200],
+        }
+    }
+}
+
+/// Detect effective device capabilities from the active profile, parsed metadata, and optional `AT+TEST=?` probe.
+pub fn detect_device_capabilities(
+    profile: DeviceProfile,
+    info: &WioE5DeviceInfo,
+    test_probe_response: Option<&str>,
+) -> DeviceCapabilities {
+    let mut caps = profile.default_capabilities();
+    if let Some(resp) = test_probe_response {
+        let upper = resp.to_ascii_uppercase();
+        if upper.contains("+TEST:") || upper.contains("TXLRPKT") || upper.contains("ERROR(-12)") {
+            // Note: "+TEST: ERROR(-1)" and "+AT: ERROR(-12)" mean the board is in LWOTAA/LWABP mode,
+            // not that AT+TEST is unsupported.
+            caps.supports_raw_lora_test = true;
+            caps.supports_p2p_rx = true;
+        } else if upper.contains("UNKNOWN")
+            || upper.contains("UNSUPPORTED")
+            || upper.contains("ERROR(-10)")
+            || upper.contains("ERROR")
+        {
+            caps.supports_raw_lora_test = false;
+            caps.supports_p2p_rx = false;
+        }
+    }
+    if info.firmware.is_some() {
+        caps.supports_firmware_query = true;
+    }
+    if info.dev_eui.is_some() {
+        caps.supports_dev_eui = true;
+    }
+    caps
+}
+
 /// Real device metadata populated exclusively from parsed Wio-E5 responses.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WioE5DeviceInfo {
@@ -146,6 +276,119 @@ pub struct WioE5DeviceInfo {
     pub last_response_ms: Option<u64>,
     /// Error message if in error state
     pub error: Option<String>,
+    /// Active device profile
+    #[serde(default)]
+    pub profile: DeviceProfile,
+    /// Detected device capabilities
+    #[serde(default)]
+    pub capabilities: DeviceCapabilities,
+}
+
+/// Result of the backend RF authorization gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RfReadiness {
+    /// Band resolved from the operator's selection, if it is a supported profile.
+    pub band: Option<RegionalBand>,
+    /// True only when every RF precondition holds.
+    pub ready: bool,
+    /// Human-readable reasons that currently block RF readiness.
+    pub blockers: Vec<String>,
+}
+
+impl RfReadiness {
+    /// The connection state the device should report for this readiness result.
+    pub fn target_state(&self, current: HardwareConnectionState) -> HardwareConnectionState {
+        if self.ready {
+            HardwareConnectionState::RFReady
+        } else if current == HardwareConnectionState::RFReady {
+            HardwareConnectionState::InfoRetrieved
+        } else {
+            current
+        }
+    }
+}
+
+/// Evaluate whether RF transmission is authorized.
+///
+/// The gate is deliberately conservative: it requires a responding device, an
+/// operator-confirmed 50-ohm antenna, a supported regional band, and — when the
+/// board reports a region — a match between the selected and reported band.
+/// Unknown or mismatched metadata keeps the gate closed rather than guessing.
+pub fn evaluate_rf_readiness(
+    info: &WioE5DeviceInfo,
+    regional_band_label: &str,
+    antenna_verified: bool,
+) -> RfReadiness {
+    let band = RegionalBand::from_label(regional_band_label);
+    let mut blockers = Vec::new();
+
+    if !info.connection_state.is_healthy() {
+        blockers.push("device is not responding".to_string());
+    }
+    if !antenna_verified {
+        blockers.push("50-ohm antenna is not verified".to_string());
+    }
+    match band {
+        None => blockers
+            .push("select a supported regional band (EU868, US915, AS923, or AU915)".to_string()),
+        Some(selected) => match info.region.as_deref() {
+            Some(reported) => match RegionalBand::from_label(reported) {
+                Some(reported_band) if reported_band == selected => {}
+                Some(reported_band) => blockers.push(format!(
+                    "device reports {} but {} was selected",
+                    reported_band.label(),
+                    selected.label()
+                )),
+                None => blockers.push(format!(
+                    "device reported an unrecognized region '{}'",
+                    reported.trim()
+                )),
+            },
+            None => blockers.push("device region has not been retrieved".to_string()),
+        },
+    }
+
+    RfReadiness {
+        band,
+        ready: blockers.is_empty(),
+        blockers,
+    }
+}
+
+impl WioE5DeviceInfo {
+    /// Recompute and apply the backend RF gate to this device's connection state.
+    ///
+    /// The state only reaches `RFReady` through this method, and it is demoted
+    /// again as soon as an RF precondition stops holding.
+    pub fn refresh_rf_state(
+        &mut self,
+        regional_band_label: &str,
+        antenna_verified: bool,
+    ) -> RfReadiness {
+        let readiness = evaluate_rf_readiness(self, regional_band_label, antenna_verified);
+        if readiness.ready || self.connection_state == HardwareConnectionState::RFReady {
+            self.connection_state = readiness.target_state(self.connection_state);
+        }
+        readiness
+    }
+}
+
+/// Backend safety gate for RF-emitting commands.
+///
+/// The UI may only *request* transmission; this function is the authority that
+/// refuses it until the device has reached `RFReady`.
+pub fn enforce_rf_gate(
+    command: &HardwareCommand,
+    state: HardwareConnectionState,
+) -> Result<(), HardwareError> {
+    if command.safety == CommandSafety::RfTransmission && state != HardwareConnectionState::RFReady
+    {
+        return Err(HardwareError::RfGateNotReady(format!(
+            "'{}' requires a verified antenna and matching regional band",
+            command.raw.trim()
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +396,31 @@ pub struct SerialPortInfo {
     pub path: String,
     pub name: String,
     pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DetectedHardwareNode {
+    pub node_index: usize,
+    pub label: String,
+    pub port_path: String,
+    pub description: String,
+    pub connected: bool,
+}
+
+/// Map discovered physical serial ports into available hardware communication nodes.
+/// When two or more Wio-E5 devices are connected, they are exposed as `Wio-Node-1`, `Wio-Node-2`, etc.
+pub fn detect_wio_nodes(ports: &[SerialPortInfo]) -> Vec<DetectedHardwareNode> {
+    ports
+        .iter()
+        .enumerate()
+        .map(|(idx, sp)| DetectedHardwareNode {
+            node_index: idx + 1,
+            label: format!("Wio-Node-{}", idx + 1),
+            port_path: sp.path.clone(),
+            description: sp.description.clone(),
+            connected: false,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,6 +509,127 @@ pub fn decode_hex_bytes(hex_str: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Stateful line + metadata accumulator for streaming Wio-E5 serial RX output.
+/// Preserves incomplete lines and `+TEST: LEN:..., RSSI:..., SNR:...` across serial read chunks.
+#[derive(Debug, Default)]
+pub struct RxStreamAccumulator {
+    line_buf: String,
+    pending_rssi: Option<f32>,
+    pending_snr: Option<f32>,
+}
+
+impl RxStreamAccumulator {
+    pub fn push_chunk(&mut self, chunk: &str) -> Vec<HardwareRxFrame> {
+        self.line_buf.push_str(chunk);
+        let mut frames = Vec::new();
+        while let Some(nl_pos) = self.line_buf.find('\n') {
+            let line = self.line_buf[..nl_pos].trim().to_string();
+            self.line_buf.drain(..=nl_pos);
+            if line.is_empty() {
+                continue;
+            }
+            Self::process_line(
+                &line,
+                &mut self.pending_rssi,
+                &mut self.pending_snr,
+                &mut frames,
+            );
+        }
+        frames
+    }
+
+    fn process_line(
+        trimmed: &str,
+        pending_rssi: &mut Option<f32>,
+        pending_snr: &mut Option<f32>,
+        frames: &mut Vec<HardwareRxFrame>,
+    ) {
+        let upper = trimmed.to_ascii_uppercase();
+
+        if upper.contains("RSSI") || upper.contains("SNR") {
+            for token in trimmed.split([',', ';']) {
+                let t = token.trim();
+                let tu = t.to_ascii_uppercase();
+                if let Some(pos) = tu.find("RSSI") {
+                    let after = &t[pos + 4..];
+                    let num_str: String = after
+                        .chars()
+                        .skip_while(|c| !c.is_ascii_digit() && *c != '-')
+                        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
+                        .collect();
+                    if let Ok(v) = num_str.parse::<f32>() {
+                        *pending_rssi = Some(v);
+                    }
+                }
+                if let Some(pos) = tu.find("SNR") {
+                    let after = &t[pos + 3..];
+                    let num_str: String = after
+                        .chars()
+                        .skip_while(|c| !c.is_ascii_digit() && *c != '-')
+                        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
+                        .collect();
+                    if let Ok(v) = num_str.parse::<f32>() {
+                        *pending_snr = Some(v);
+                    }
+                }
+            }
+        }
+
+        if let Some(idx) = upper.find("RXLRPKT") {
+            let after = trimmed[idx + "RXLRPKT".len()..].trim();
+            let hex_candidate = after.trim_start_matches([',', ':', ' ']).trim_matches('"');
+            if let Some(bytes) = decode_hex_bytes(hex_candidate) {
+                frames.push(HardwareRxFrame {
+                    payload_hex: hex_candidate.to_ascii_uppercase(),
+                    payload_bytes: bytes,
+                    rssi_dbm: pending_rssi.take(),
+                    snr_db: pending_snr.take(),
+                    raw: trimmed.to_string(),
+                });
+            }
+            return;
+        }
+
+        if upper.starts_with("+TEST:") && !upper.contains("RXLRPKT") {
+            if let Some(idx) = upper.find("RX") {
+                let after = trimmed[idx + 2..].trim();
+                let hex_candidate = after.trim_start_matches([':', ',', ' ']).trim_matches('"');
+                if let Some(bytes) = decode_hex_bytes(hex_candidate) {
+                    frames.push(HardwareRxFrame {
+                        payload_hex: hex_candidate.to_ascii_uppercase(),
+                        payload_bytes: bytes,
+                        rssi_dbm: pending_rssi.take(),
+                        snr_db: pending_snr.take(),
+                        raw: trimmed.to_string(),
+                    });
+                }
+                return;
+            }
+        }
+
+        if (upper.starts_with("+MSG:") || upper.starts_with("+CMSG:")) && upper.contains("RX:") {
+            if let Some(idx) = upper.find("RX:") {
+                let after = trimmed[idx + 3..].trim();
+                let hex_candidate = after
+                    .split([';', ','])
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches('"');
+                if let Some(bytes) = decode_hex_bytes(hex_candidate) {
+                    frames.push(HardwareRxFrame {
+                        payload_hex: hex_candidate.to_ascii_uppercase(),
+                        payload_bytes: bytes,
+                        rssi_dbm: pending_rssi.take(),
+                        snr_db: pending_snr.take(),
+                        raw: trimmed.to_string(),
+                    });
+                }
+            }
+        }
+    }
+}
+
 /// Extract received LoRa frames and accompanying RSSI/SNR telemetry from Wio-E5 output lines.
 pub fn parse_unsolicited_rx_frames(raw: &str) -> Vec<HardwareRxFrame> {
     let mut frames = Vec::new();
@@ -300,6 +689,24 @@ pub fn parse_unsolicited_rx_frames(raw: &str) -> Vec<HardwareRxFrame> {
             continue;
         }
 
+        // +TEST: RX "4C0100..." (standard Wio-E5 firmware RX output)
+        if upper.starts_with("+TEST:") && !upper.contains("RXLRPKT") {
+            if let Some(idx) = upper.find("RX") {
+                let after = trimmed[idx + 2..].trim();
+                let hex_candidate = after.trim_start_matches([':', ',', ' ']).trim_matches('"');
+                if let Some(bytes) = decode_hex_bytes(hex_candidate) {
+                    frames.push(HardwareRxFrame {
+                        payload_hex: hex_candidate.to_ascii_uppercase(),
+                        payload_bytes: bytes,
+                        rssi_dbm: pending_rssi.take(),
+                        snr_db: pending_snr.take(),
+                        raw: trimmed.to_string(),
+                    });
+                }
+                continue;
+            }
+        }
+
         // +MSG: PORT: 1; RX: "48656C6C6F" or +MSG: RX: "48656C6C6F"
         if (upper.starts_with("+MSG:") || upper.starts_with("+CMSG:")) && upper.contains("RX:") {
             if let Some(idx) = upper.find("RX:") {
@@ -338,6 +745,25 @@ pub trait DeviceAdapter: Send + Sync {
         Ok(None)
     }
 }
+
+/// Common device interface for LoRa hardware adapters.
+pub trait LoRaDevice: DeviceAdapter {
+    fn capabilities(&self) -> DeviceCapabilities {
+        DeviceCapabilities::default()
+    }
+
+    fn profile(&self) -> DeviceProfile {
+        DeviceProfile::default()
+    }
+}
+
+impl<T: DeviceAdapter> LoRaDevice for T {}
+
+/// Wio-E5 specific serial hardware adapter alias.
+pub type WioE5Adapter = SerialWioE5Adapter;
+
+/// Virtual LoRa hardware adapter alias for development and testing.
+pub type MockDeviceAdapter = MockWioE5Adapter;
 
 /// Classify a Wio-E5 AT command into its engineering safety tier per PRD FR-07.
 pub fn classify_wio_e5_command(raw: &str) -> (CommandSafety, &'static str) {
@@ -1001,5 +1427,159 @@ mod tests {
                 .expect_err("Dangerous must be rejected");
             assert!(matches!(err, HardwareError::UnsafeCommand(_)));
         }
+
+        #[test]
+        fn test_detect_two_wio_nodes_from_serial_ports() {
+            let ports = vec![
+                SerialPortInfo {
+                    path: "/dev/ttyUSB0".to_string(),
+                    name: "ttyUSB0".to_string(),
+                    description: "ttyUSB0 (usb-serial)".to_string(),
+                },
+                SerialPortInfo {
+                    path: "/dev/ttyUSB1".to_string(),
+                    name: "ttyUSB1".to_string(),
+                    description: "ttyUSB1 (usb-serial)".to_string(),
+                },
+            ];
+            let nodes = detect_wio_nodes(&ports);
+            assert_eq!(nodes.len(), 2);
+            assert_eq!(nodes[0].label, "Wio-Node-1");
+            assert_eq!(nodes[0].port_path, "/dev/ttyUSB0");
+            assert_eq!(nodes[1].label, "Wio-Node-2");
+            assert_eq!(nodes[1].port_path, "/dev/ttyUSB1");
+        }
+
+        #[test]
+        fn test_lora_device_abstraction_and_capability_detection() {
+            let mut mock = MockDeviceAdapter::default();
+            assert_eq!(LoRaDevice::profile(&mock), DeviceProfile::WioE5AtFirmware);
+            assert!(LoRaDevice::capabilities(&mock).supports_raw_lora_test);
+            mock.connect("/dev/ttyUSB0", 9600).unwrap();
+            assert!(mock.is_connected());
+
+            let _serial: WioE5Adapter = SerialWioE5Adapter::default();
+
+            let info = WioE5DeviceInfo::default();
+            let restricted =
+                detect_device_capabilities(DeviceProfile::WioE5RestrictedAt, &info, None);
+            assert!(!restricted.supports_raw_lora_test);
+            assert!(!restricted.supports_p2p_rx);
+
+            let probed_error = detect_device_capabilities(
+                DeviceProfile::WioE5AtFirmware,
+                &info,
+                Some("ERROR(-10)"),
+            );
+            assert!(!probed_error.supports_raw_lora_test);
+
+            let probed_not_in_test_mode = detect_device_capabilities(
+                DeviceProfile::WioE5AtFirmware,
+                &info,
+                Some("+TEST: ERROR(-1)"),
+            );
+            assert!(probed_not_in_test_mode.supports_raw_lora_test);
+
+            let probed_lwabp_mode = detect_device_capabilities(
+                DeviceProfile::WioE5AtFirmware,
+                &info,
+                Some("+AT: ERROR(-12)"),
+            );
+            assert!(probed_lwabp_mode.supports_raw_lora_test);
+        }
+
+        #[test]
+        fn test_parse_wio_e5_test_rx_quoted_frame() {
+            let raw = "+TEST: LEN:5, RSSI:-42, SNR:9\n+TEST: RX \"48454C4C4F\"\n";
+            let frames = parse_unsolicited_rx_frames(raw);
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].payload_bytes, b"HELLO");
+            assert_eq!(frames[0].rssi_dbm, Some(-42.0));
+            assert_eq!(frames[0].snr_db, Some(9.0));
+        }
+
+        #[test]
+        fn test_rx_stream_accumulator_handles_split_chunks() {
+            let mut acc = RxStreamAccumulator::default();
+            assert!(acc
+                .push_chunk("+TEST: LEN:2, RSSI:-51, SNR:8\r\n")
+                .is_empty());
+            assert!(acc.push_chunk("+TEST: RX \"68").is_empty());
+            let frames = acc.push_chunk("69\"\r\n");
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].payload_bytes, b"hi");
+            assert_eq!(frames[0].rssi_dbm, Some(-51.0));
+            assert_eq!(frames[0].snr_db, Some(8.0));
+        }
+    }
+
+    fn responding_device(region: Option<&str>) -> WioE5DeviceInfo {
+        WioE5DeviceInfo {
+            firmware: Some("4.0.11".to_string()),
+            mode: Some("TEST".to_string()),
+            region: region.map(str::to_string),
+            connection_state: HardwareConnectionState::InfoRetrieved,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rf_gate_requires_device_antenna_and_matching_band() {
+        let mut info = responding_device(Some("EU868"));
+
+        let disconnected = WioE5DeviceInfo::default();
+        assert!(!evaluate_rf_readiness(&disconnected, "EU868 (863–870 MHz)", true).ready);
+
+        let no_antenna = evaluate_rf_readiness(&info, "EU868 (863–870 MHz)", false);
+        assert!(!no_antenna.ready);
+        assert!(no_antenna.blockers.iter().any(|b| b.contains("antenna")));
+
+        let no_band = evaluate_rf_readiness(&info, "Unspecified — Check Local Allocation", true);
+        assert!(!no_band.ready);
+        assert!(no_band.blockers.iter().any(|b| b.contains("regional band")));
+
+        let mismatched = evaluate_rf_readiness(&info, "US915 (902–928 MHz)", true);
+        assert!(!mismatched.ready);
+        assert!(mismatched
+            .blockers
+            .iter()
+            .any(|b| b.contains("reports EU868")));
+
+        let unknown_region = evaluate_rf_readiness(&responding_device(None), "EU868", true);
+        assert!(!unknown_region.ready);
+        assert!(unknown_region
+            .blockers
+            .iter()
+            .any(|b| b.contains("not been retrieved")));
+
+        let ready = evaluate_rf_readiness(&info, "EU868 (863–870 MHz)", true);
+        assert!(ready.ready, "blockers: {:?}", ready.blockers);
+        assert_eq!(ready.band, Some(RegionalBand::EU868));
+
+        let readiness = info.refresh_rf_state("EU868 (863–870 MHz)", true);
+        assert!(readiness.ready);
+        assert_eq!(info.connection_state, HardwareConnectionState::RFReady);
+
+        let readiness = info.refresh_rf_state("EU868 (863–870 MHz)", false);
+        assert!(!readiness.ready);
+        assert_eq!(
+            info.connection_state,
+            HardwareConnectionState::InfoRetrieved
+        );
+    }
+
+    #[test]
+    fn rf_gate_rejects_transmission_until_armed() {
+        let rf = HardwareCommand::new("AT+TEST=TXLRPKT,\"AA\"", true);
+        let err = enforce_rf_gate(&rf, HardwareConnectionState::InfoRetrieved)
+            .expect_err("RF TX must be blocked before RFReady");
+        assert!(matches!(err, HardwareError::RfGateNotReady(_)));
+
+        enforce_rf_gate(&rf, HardwareConnectionState::RFReady)
+            .expect("RF TX must be allowed once RFReady");
+
+        let query = HardwareCommand::new("AT+VER", false);
+        enforce_rf_gate(&query, HardwareConnectionState::Disconnected)
+            .expect("non-RF commands are not gated here");
     }
 }

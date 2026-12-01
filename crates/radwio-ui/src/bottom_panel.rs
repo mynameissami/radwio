@@ -1,7 +1,7 @@
 // BottomPanel — underlined text tabs, striped packet table, event log.
 
 use crate::theme::Theme;
-use crate::widgets::{provenance_badge, status_pill, Provenance, Status};
+use crate::widgets::{status_pill, Status};
 use egui::{Color32, Frame, RichText, ScrollArea, Stroke, Ui};
 use egui_extras::{Column, TableBuilder};
 use radwio_domain::prelude::*;
@@ -24,6 +24,7 @@ impl BottomPanel {
         current_tab: &mut BottomTab,
         packets: &[Packet],
         events: &[SimulationEventRecord],
+        is_simulation_mode: bool,
         selected_packet_id: &mut Option<PacketId>,
     ) {
         let p = Theme::p();
@@ -44,7 +45,15 @@ impl BottomPanel {
                 );
                 Self::tab_btn(ui, current_tab, BottomTab::Diagnostics, "Diagnostics");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    provenance_badge(ui, Provenance::Simulation);
+                    status_pill(
+                        ui,
+                        if is_simulation_mode {
+                            "Simulation"
+                        } else {
+                            "Hardware"
+                        },
+                        Status::Neutral,
+                    );
                 });
             });
 
@@ -52,7 +61,9 @@ impl BottomPanel {
             ui.separator();
 
             match current_tab {
-                BottomTab::PacketLog => Self::packet_table(ui, p, packets, selected_packet_id),
+                BottomTab::PacketLog => {
+                    Self::packet_table(ui, p, packets, is_simulation_mode, selected_packet_id)
+                }
                 BottomTab::EventLog => Self::event_log(ui, p, events),
                 BottomTab::Diagnostics => Self::diagnostics(ui, p),
             }
@@ -62,17 +73,21 @@ impl BottomPanel {
     fn tab_btn(ui: &mut Ui, current: &mut BottomTab, tab: BottomTab, label: &str) {
         let p = Theme::p();
         let selected = *current == tab;
-        let color = if selected { p.accent } else { p.text_secondary };
+        let color = if selected {
+            p.text_primary
+        } else {
+            p.text_secondary
+        };
         let resp = ui.add(
             egui::Label::new(RichText::new(label).size(13.0).color(color).strong())
                 .sense(egui::Sense::click()),
         );
         if selected {
-            // Accent underline
+            // Monochrome theme underline
             let r = resp.rect;
             ui.painter().line_segment(
                 [r.left_bottom(), r.right_bottom()],
-                Stroke::new(2.0, p.accent),
+                Stroke::new(2.0, p.text_primary),
             );
         }
         if resp.clicked() {
@@ -85,16 +100,18 @@ impl BottomPanel {
         ui: &mut Ui,
         p: crate::theme::Palette,
         packets: &[Packet],
+        is_simulation_mode: bool,
         selected_packet_id: &mut Option<PacketId>,
     ) {
         if packets.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(20.0);
-                ui.label(
-                    RichText::new("No packets yet. Run the simulation to see live traffic.")
-                        .size(13.0)
-                        .color(p.text_secondary),
-                );
+                let message = if is_simulation_mode {
+                    "No packets yet. Run the simulation to see live traffic."
+                } else {
+                    "No hardware RX packets yet. Connect a device and capture traffic."
+                };
+                ui.label(RichText::new(message).size(13.0).color(p.text_secondary));
             });
             return;
         }

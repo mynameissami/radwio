@@ -2,16 +2,16 @@ use crate::icons::Icons;
 use crate::navigation::NavigationSection;
 use crate::theme::Theme;
 use crate::widgets::{
-    provenance_badge, DeviceStatusWidget, HeroStatTile, LivePacketStreamWidget,
+    provenance_badge, status_pill, DeviceStatusWidget, HeroStatTile, LivePacketStreamWidget,
     PerformanceMetricsChart, PowerWidget, Provenance, QuickControlsGrid, RecentActivityWidget,
-    TopologyCanvasWidget,
+    Status, TopologyCanvasWidget,
 };
 use egui::{
     Align, Color32, CursorIcon, Frame, Layout, Margin, Pos2, RichText, Sense, Stroke, Ui, Vec2,
 };
 use radwio_analytics::PacketStats;
 use radwio_domain::prelude::*;
-use radwio_hardware::{HardwareLogEntry, SerialPortInfo, WioE5DeviceInfo};
+use radwio_hardware::{DeviceProfile, HardwareLogEntry, SerialPortInfo, WioE5DeviceInfo};
 use radwio_import::PPK2Dataset;
 use std::collections::HashMap;
 
@@ -29,11 +29,17 @@ impl DashboardView {
         virtual_time_ms: u64,
         is_running: bool,
         is_hardware_connected: bool,
+        secondary_hardware_connected: bool,
         is_simulation_mode: bool,
+        regional_band: RegionalBand,
+        enforce_duty_cycle: bool,
+        device_profile: DeviceProfile,
         serial_port: &mut String,
         discovered_ports: &[SerialPortInfo],
         device_info: &WioE5DeviceInfo,
+        secondary_device_info: &WioE5DeviceInfo,
         hardware_logs: &[HardwareLogEntry],
+        secondary_hardware_logs: &[HardwareLogEntry],
         hardware_error: Option<&str>,
         ppk2_dataset: Option<&PPK2Dataset>,
         metrics_time_range: &mut usize,
@@ -98,6 +104,31 @@ impl DashboardView {
                                             Provenance::Hardware
                                         },
                                     );
+                                    if is_simulation_mode {
+                                        let band_text = if enforce_duty_cycle {
+                                            format!("{} · DC Enforced", regional_band.label())
+                                        } else {
+                                            regional_band.label().to_string()
+                                        };
+                                        status_pill(
+                                            ui,
+                                            &band_text,
+                                            if enforce_duty_cycle {
+                                                Status::Ok
+                                            } else {
+                                                Status::Neutral
+                                            },
+                                        );
+                                    } else {
+                                        status_pill(ui, device_profile.label(), Status::Accent);
+                                        if discovered_ports.len() >= 2 {
+                                            status_pill(
+                                                ui,
+                                                &format!("{} Wio-E5 Nodes", discovered_ports.len()),
+                                                Status::Ok,
+                                            );
+                                        }
+                                    }
                                 });
                                 ui.label(
                                     RichText::new(if is_simulation_mode {
@@ -228,29 +259,26 @@ impl DashboardView {
                             &lat_spark,
                         );
                     } else {
-                        let tx_cmds = hardware_logs
-                            .iter()
+                        let all_hw_logs = hardware_logs.iter().chain(secondary_hardware_logs.iter());
+                        let tx_cmds = all_hw_logs
+                            .clone()
                             .filter(|l| l.direction == "TX")
                             .count();
-                        let rx_resps = hardware_logs
-                            .iter()
+                        let rx_resps = all_hw_logs
+                            .clone()
                             .filter(|l| l.direction == "RX")
                             .count();
-                        let err_count = hardware_logs
-                            .iter()
-                            .filter(|l| l.direction == "ERR")
-                            .count();
+                        let err_count = all_hw_logs.filter(|l| l.direction == "ERR").count();
+                        let active_hw_nodes = usize::from(is_hardware_connected)
+                            + usize::from(secondary_hardware_connected);
+                        let active_hw_label = format!("{} active", active_hw_nodes);
 
                         HeroStatTile::show(
                             &mut cols[0],
                             "plug",
                             "Serial Ports",
                             &format!("{}", discovered_ports.len()),
-                            if is_hardware_connected {
-                                "1 active"
-                            } else {
-                                "0 active"
-                            },
+                            &active_hw_label,
                             None,
                             p.accent_green,
                             if discovered_ports.is_empty() {
@@ -345,7 +373,10 @@ impl DashboardView {
                                 virtual_time_ms,
                                 is_simulation_mode,
                                 is_hardware_connected,
+                                secondary_hardware_connected,
                                 device_info,
+                                secondary_device_info,
+                                discovered_ports,
                                 &mut on_topo_expand,
                             );
                             if on_topo_expand {
@@ -380,6 +411,8 @@ impl DashboardView {
                             DeviceStatusWidget::show(
                                 ui,
                                 is_hardware_connected,
+                                secondary_hardware_connected,
+                                device_profile,
                                 serial_port,
                                 discovered_ports,
                                 device_info,

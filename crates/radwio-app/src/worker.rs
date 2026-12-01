@@ -2,13 +2,14 @@ use chrono::Utc;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use radwio_domain::prelude::*;
 use radwio_hardware::{
-    discover_serial_ports, parse_unsolicited_rx_frames, parse_wio_e5_response, DeviceAdapter,
-    HardwareCommand, HardwareConnectionState, HardwareLogEntry, HardwareRxFrame, SerialPortInfo,
-    SerialWioE5Adapter, WioE5DeviceInfo,
+    discover_serial_ports, enforce_rf_gate, parse_wio_e5_response, DeviceAdapter, HardwareCommand,
+    HardwareConnectionState, HardwareLogEntry, HardwareRxFrame, HardwareSessionLog,
+    RxStreamAccumulator, SerialPortInfo, SerialWioE5Adapter, WioE5DeviceInfo,
 };
 use radwio_simulation::prelude::*;
 use radwio_storage::prelude::*;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 use uuid::Uuid;
@@ -49,8 +50,21 @@ pub enum WorkerCommand {
         raw: String,
         confirmed: bool,
     },
+    ConnectSecondaryHardware {
+        port: String,
+        baud_rate: u32,
+    },
+    DisconnectSecondaryHardware,
+    SendSecondaryHardwareCommand {
+        raw: String,
+        confirmed: bool,
+    },
     QueryHardwareInfo,
     ClearHardwareLogs,
+    SetRfVerification {
+        regional_band: String,
+        antenna_verified: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -80,6 +94,14 @@ pub enum WorkerResponse {
         connected: bool,
         device_info: WioE5DeviceInfo,
         logs: Vec<HardwareLogEntry>,
+        session: HardwareSessionLog,
+        error: Option<String>,
+    },
+    SecondaryHardwareStateUpdate {
+        connected: bool,
+        device_info: WioE5DeviceInfo,
+        logs: Vec<HardwareLogEntry>,
+        session: HardwareSessionLog,
         error: Option<String>,
     },
     HardwareRxPackets(Vec<Packet>),
@@ -105,13 +127,27 @@ impl SimulationWorker {
 
         let (tx_hw, rx_hw) = crossbeam_channel::unbounded::<WorkerCommand>();
         let tx_hw_resp = tx_resp.clone();
+        let session_dir = session_output_dir(db_path);
 
         // Separate background thread for non-blocking RX polling & serial I/O so simulation never stalls.
         thread::spawn(move || {
             let mut adapter = SerialWioE5Adapter::default();
             let mut device_info = WioE5DeviceInfo::default();
             let mut logs: Vec<HardwareLogEntry> = Vec::new();
+            let mut secondary_adapter = SerialWioE5Adapter::default();
+            let mut secondary_device_info = WioE5DeviceInfo::default();
+            let mut secondary_logs: Vec<HardwareLogEntry> = Vec::new();
+            let mut rx_acc_1 = RxStreamAccumulator::default();
+            let mut rx_acc_2 = RxStreamAccumulator::default();
             let mut hw_rx_seq: u32 = 1;
+            let mut rf_band_label = String::new();
+            let mut rf_antenna_verified = false;
+            let mut session = HardwareSessionLog::default();
+            let mut session_floor: usize = 0;
+            let mut session_cursor: usize = 0;
+            let mut secondary_session = HardwareSessionLog::default();
+            let mut secondary_session_floor: usize = 0;
+            let mut secondary_session_cursor: usize = 0;
 
             // Initial port scan on startup
             let _ = tx_hw_resp.send(WorkerResponse::SerialPortsDiscovered(
@@ -126,6 +162,37 @@ impl SimulationWorker {
                             let _ = tx_hw_resp.send(WorkerResponse::SerialPortsDiscovered(ports));
                         }
                         WorkerCommand::ConnectHardware { port, baud_rate } => {
+                            if !session.entries.is_empty() {
+                                sync_session(
+                                    &mut session,
+                                    session_floor,
+                                    &mut session_cursor,
+                                    &logs,
+                                    &device_info,
+                                );
+                                match archive_session(&mut session, &session_dir) {
+                                    Ok(path) => logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "SYS".to_string(),
+                                        text: format!(
+                                            "Previous hardware session archived to {}",
+                                            path.display()
+                                        ),
+                                        safety: None,
+                                    }),
+                                    Err(e) => logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "ERR".to_string(),
+                                        text: format!("Could not archive previous session: {e}"),
+                                        safety: None,
+                                    }),
+                                }
+                            }
+                            session = HardwareSessionLog::new(Uuid::new_v4().to_string());
+                            session.port_path = Some(port.clone());
+                            session.baud_rate = Some(baud_rate);
+                            session_floor = logs.len();
+                            session_cursor = session_floor;
                             device_info = WioE5DeviceInfo {
                                 port: Some(port.clone()),
                                 baud_rate,
@@ -139,42 +206,105 @@ impl SimulationWorker {
                                         text: format!("Connected to {} ({} 8N1)", port, baud_rate),
                                         safety: None,
                                     });
-                                    let mut last_err = None;
-                                    // Run safe read-only queries against real board
-                                    for q in ["AT", "AT+VER", "AT+ID", "AT+MODE", "AT+DR"] {
-                                        if let Err(e) = Self::exec_and_log(
-                                            &mut adapter,
-                                            q,
-                                            false,
-                                            &mut device_info,
-                                            &mut logs,
-                                        ) {
-                                            last_err = Some(e);
-                                        }
+                                    let last_err = Self::probe_connected_device(
+                                        &mut adapter,
+                                        &mut device_info,
+                                        &mut logs,
+                                    );
+                                    // Derive the honest state from the responses, then
+                                    // arm the RF gate only if every precondition holds.
+                                    if device_info.connection_state
+                                        == HardwareConnectionState::Disconnected
+                                    {
+                                        device_info.connection_state =
+                                            HardwareConnectionState::DeviceResponding;
                                     }
-                                    // Mark device as responding after successful connection
-                                    device_info.connection_state =
-                                        HardwareConnectionState::DeviceResponding;
+                                    if device_info.mode.is_some() && device_info.region.is_some() {
+                                        device_info.connection_state =
+                                            HardwareConnectionState::InfoRetrieved;
+                                    }
+                                    let readiness = device_info
+                                        .refresh_rf_state(&rf_band_label, rf_antenna_verified);
+                                    if readiness.ready {
+                                        logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "SYS".to_string(),
+                                            text: "RF gate armed: antenna verified and band matches the device".to_string(),
+                                            safety: None,
+                                        });
+                                    } else if !rf_band_label.is_empty() || rf_antenna_verified {
+                                        logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "SYS".to_string(),
+                                            text: format!(
+                                                "RF gate blocked: {}",
+                                                readiness.blockers.join("; ")
+                                            ),
+                                            safety: None,
+                                        });
+                                    }
+                                    sync_session(
+                                        &mut session,
+                                        session_floor,
+                                        &mut session_cursor,
+                                        &logs,
+                                        &device_info,
+                                    );
                                     let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
                                         connected: true,
                                         device_info: device_info.clone(),
                                         logs: logs.clone(),
+                                        session: session.clone(),
                                         error: last_err,
                                     });
                                 }
                                 Err(e) => {
                                     let msg = e.to_string();
-                                    device_info = WioE5DeviceInfo::default();
                                     logs.push(HardwareLogEntry {
                                         timestamp: Utc::now(),
                                         direction: "ERR".to_string(),
                                         text: msg.clone(),
                                         safety: None,
                                     });
+                                    sync_session(
+                                        &mut session,
+                                        session_floor,
+                                        &mut session_cursor,
+                                        &logs,
+                                        &device_info,
+                                    );
+                                    match archive_session(&mut session, &session_dir) {
+                                        Ok(path) => logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "SYS".to_string(),
+                                            text: format!(
+                                                "Failed-connection session archived to {}",
+                                                path.display()
+                                            ),
+                                            safety: None,
+                                        }),
+                                        Err(archive_err) => logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "ERR".to_string(),
+                                            text: format!(
+                                                "Could not archive failed-connection session: {archive_err}"
+                                            ),
+                                            safety: None,
+                                        }),
+                                    }
+                                    sync_session(
+                                        &mut session,
+                                        session_floor,
+                                        &mut session_cursor,
+                                        &logs,
+                                        &device_info,
+                                    );
+                                    device_info = WioE5DeviceInfo::default();
                                     let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
                                         connected: false,
                                         device_info: device_info.clone(),
                                         logs: logs.clone(),
+                                        session: session.clone(),
                                         error: Some(msg),
                                     });
                                 }
@@ -189,10 +319,42 @@ impl SimulationWorker {
                                 text: "Disconnected serial port".to_string(),
                                 safety: None,
                             });
+                            sync_session(
+                                &mut session,
+                                session_floor,
+                                &mut session_cursor,
+                                &logs,
+                                &device_info,
+                            );
+                            match archive_session(&mut session, &session_dir) {
+                                Ok(path) => logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "SYS".to_string(),
+                                    text: format!(
+                                        "Hardware session archived to {}",
+                                        path.display()
+                                    ),
+                                    safety: None,
+                                }),
+                                Err(e) => logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "ERR".to_string(),
+                                    text: format!("Could not archive hardware session: {e}"),
+                                    safety: None,
+                                }),
+                            }
+                            sync_session(
+                                &mut session,
+                                session_floor,
+                                &mut session_cursor,
+                                &logs,
+                                &device_info,
+                            );
                             let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
                                 connected: false,
                                 device_info: device_info.clone(),
                                 logs: logs.clone(),
+                                session: session.clone(),
                                 error: None,
                             });
                         }
@@ -205,17 +367,29 @@ impl SimulationWorker {
                                 &mut logs,
                             );
                             if let Ok(ref raw_resp) = res {
-                                let frames = parse_unsolicited_rx_frames(raw_resp);
+                                let frames = rx_acc_1.push_chunk(raw_resp);
                                 if !frames.is_empty() {
-                                    let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq);
+                                    let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq, 1);
                                     let _ =
                                         tx_hw_resp.send(WorkerResponse::HardwareRxPackets(pkts));
                                 }
                             }
+                            if device_info.connection_state.is_healthy() {
+                                let _ = device_info
+                                    .refresh_rf_state(&rf_band_label, rf_antenna_verified);
+                            }
+                            sync_session(
+                                &mut session,
+                                session_floor,
+                                &mut session_cursor,
+                                &logs,
+                                &device_info,
+                            );
                             let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
                                 connected: adapter.is_connected(),
                                 device_info: device_info.clone(),
                                 logs: logs.clone(),
+                                session: session.clone(),
                                 error: res.err(),
                             });
                         }
@@ -237,69 +411,518 @@ impl SimulationWorker {
                                 last_err =
                                     Some("Cannot query info: hardware disconnected".to_string());
                             }
+                            if device_info.connection_state.is_healthy() {
+                                let _ = device_info
+                                    .refresh_rf_state(&rf_band_label, rf_antenna_verified);
+                            }
+                            sync_session(
+                                &mut session,
+                                session_floor,
+                                &mut session_cursor,
+                                &logs,
+                                &device_info,
+                            );
                             let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
                                 connected: adapter.is_connected(),
                                 device_info: device_info.clone(),
                                 logs: logs.clone(),
+                                session: session.clone(),
                                 error: last_err,
                             });
                         }
+                        WorkerCommand::SetRfVerification {
+                            regional_band,
+                            antenna_verified,
+                        } => {
+                            rf_band_label = regional_band;
+                            rf_antenna_verified = antenna_verified;
+
+                            if device_info.connection_state.is_healthy() {
+                                let readiness = device_info
+                                    .refresh_rf_state(&rf_band_label, rf_antenna_verified);
+                                logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "SYS".to_string(),
+                                    text: if readiness.ready {
+                                        "RF gate armed: antenna verified and band matches the device"
+                                            .to_string()
+                                    } else {
+                                        format!(
+                                            "RF gate blocked: {}",
+                                            readiness.blockers.join("; ")
+                                        )
+                                    },
+                                    safety: None,
+                                });
+                                sync_session(
+                                    &mut session,
+                                    session_floor,
+                                    &mut session_cursor,
+                                    &logs,
+                                    &device_info,
+                                );
+                                let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
+                                    connected: adapter.is_connected(),
+                                    device_info: device_info.clone(),
+                                    logs: logs.clone(),
+                                    session: session.clone(),
+                                    error: None,
+                                });
+                            }
+
+                            if secondary_device_info.connection_state.is_healthy() {
+                                let readiness = secondary_device_info
+                                    .refresh_rf_state(&rf_band_label, rf_antenna_verified);
+                                secondary_logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "SYS".to_string(),
+                                    text: if readiness.ready {
+                                        "RF gate armed: antenna verified and band matches the device"
+                                            .to_string()
+                                    } else {
+                                        format!(
+                                            "RF gate blocked: {}",
+                                            readiness.blockers.join("; ")
+                                        )
+                                    },
+                                    safety: None,
+                                });
+                                sync_session(
+                                    &mut secondary_session,
+                                    secondary_session_floor,
+                                    &mut secondary_session_cursor,
+                                    &secondary_logs,
+                                    &secondary_device_info,
+                                );
+                                let _ =
+                                    tx_hw_resp.send(WorkerResponse::SecondaryHardwareStateUpdate {
+                                        connected: secondary_adapter.is_connected(),
+                                        device_info: secondary_device_info.clone(),
+                                        logs: secondary_logs.clone(),
+                                        session: secondary_session.clone(),
+                                        error: None,
+                                    });
+                            }
+                        }
                         WorkerCommand::ClearHardwareLogs => {
+                            sync_session(
+                                &mut session,
+                                session_floor,
+                                &mut session_cursor,
+                                &logs,
+                                &device_info,
+                            );
+                            sync_session(
+                                &mut secondary_session,
+                                secondary_session_floor,
+                                &mut secondary_session_cursor,
+                                &secondary_logs,
+                                &secondary_device_info,
+                            );
+                            // Clearing the live monitor must not erase the durable session.
                             logs.clear();
+                            secondary_logs.clear();
+                            session_floor = 0;
+                            session_cursor = 0;
+                            secondary_session_floor = 0;
+                            secondary_session_cursor = 0;
                             let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
                                 connected: adapter.is_connected(),
                                 device_info: device_info.clone(),
                                 logs: logs.clone(),
+                                session: session.clone(),
+                                error: None,
+                            });
+                            let _ = tx_hw_resp.send(WorkerResponse::SecondaryHardwareStateUpdate {
+                                connected: secondary_adapter.is_connected(),
+                                device_info: secondary_device_info.clone(),
+                                logs: secondary_logs.clone(),
+                                session: secondary_session.clone(),
                                 error: None,
                             });
                         }
-                        _ => {}
-                    },
-                    Err(RecvTimeoutError::Timeout) => {
-                        if adapter.is_connected() {
-                            match adapter.poll_unsolicited() {
-                                Ok(Some(resp)) => {
-                                    parse_wio_e5_response(&resp.raw, &mut device_info);
-                                    logs.push(HardwareLogEntry {
+                        WorkerCommand::ConnectSecondaryHardware { port, baud_rate } => {
+                            if !secondary_session.entries.is_empty() {
+                                sync_session(
+                                    &mut secondary_session,
+                                    secondary_session_floor,
+                                    &mut secondary_session_cursor,
+                                    &secondary_logs,
+                                    &secondary_device_info,
+                                );
+                                match archive_session(&mut secondary_session, &session_dir) {
+                                    Ok(path) => secondary_logs.push(HardwareLogEntry {
                                         timestamp: Utc::now(),
-                                        direction: "RX".to_string(),
-                                        text: resp.raw.clone(),
+                                        direction: "SYS".to_string(),
+                                        text: format!(
+                                            "Previous Node-2 session archived to {}",
+                                            path.display()
+                                        ),
+                                        safety: None,
+                                    }),
+                                    Err(e) => secondary_logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "ERR".to_string(),
+                                        text: format!("Could not archive previous session: {e}"),
+                                        safety: None,
+                                    }),
+                                }
+                            }
+                            secondary_session = HardwareSessionLog::new(Uuid::new_v4().to_string());
+                            secondary_session.port_path = Some(port.clone());
+                            secondary_session.baud_rate = Some(baud_rate);
+                            secondary_session_floor = secondary_logs.len();
+                            secondary_session_cursor = secondary_session_floor;
+                            secondary_device_info = WioE5DeviceInfo {
+                                port: Some(port.clone()),
+                                baud_rate,
+                                ..Default::default()
+                            };
+                            match secondary_adapter.connect(&port, baud_rate) {
+                                Ok(()) => {
+                                    secondary_logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "SYS".to_string(),
+                                        text: format!(
+                                            "Node-2 connected to {} ({} 8N1)",
+                                            port, baud_rate
+                                        ),
                                         safety: None,
                                     });
-                                    let frames = parse_unsolicited_rx_frames(&resp.raw);
-                                    if !frames.is_empty() {
-                                        let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq);
-                                        let _ = tx_hw_resp
-                                            .send(WorkerResponse::HardwareRxPackets(pkts));
+                                    let last_err = Self::probe_connected_device(
+                                        &mut secondary_adapter,
+                                        &mut secondary_device_info,
+                                        &mut secondary_logs,
+                                    );
+                                    if secondary_device_info.connection_state
+                                        == HardwareConnectionState::Disconnected
+                                    {
+                                        secondary_device_info.connection_state =
+                                            HardwareConnectionState::DeviceResponding;
                                     }
-                                    let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
-                                        connected: adapter.is_connected(),
-                                        device_info: device_info.clone(),
-                                        logs: logs.clone(),
-                                        error: None,
-                                    });
+                                    if secondary_device_info.mode.is_some()
+                                        && secondary_device_info.region.is_some()
+                                    {
+                                        secondary_device_info.connection_state =
+                                            HardwareConnectionState::InfoRetrieved;
+                                    }
+                                    let readiness = secondary_device_info
+                                        .refresh_rf_state(&rf_band_label, rf_antenna_verified);
+                                    if readiness.ready {
+                                        secondary_logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "SYS".to_string(),
+                                            text: "RF gate armed: antenna verified and band matches the device".to_string(),
+                                            safety: None,
+                                        });
+                                    } else if !rf_band_label.is_empty() || rf_antenna_verified {
+                                        secondary_logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "SYS".to_string(),
+                                            text: format!(
+                                                "RF gate blocked: {}",
+                                                readiness.blockers.join("; ")
+                                            ),
+                                            safety: None,
+                                        });
+                                    }
+                                    let _ = tx_hw_resp.send(
+                                        WorkerResponse::SecondaryHardwareStateUpdate {
+                                            connected: true,
+                                            device_info: secondary_device_info.clone(),
+                                            logs: secondary_logs.clone(),
+                                            session: secondary_session.clone(),
+                                            error: last_err,
+                                        },
+                                    );
                                 }
-                                Ok(None) => {}
                                 Err(e) => {
                                     let msg = e.to_string();
-                                    let _ = adapter.disconnect();
-                                    logs.push(HardwareLogEntry {
+                                    secondary_device_info = WioE5DeviceInfo::default();
+                                    secondary_logs.push(HardwareLogEntry {
                                         timestamp: Utc::now(),
                                         direction: "ERR".to_string(),
                                         text: msg.clone(),
                                         safety: None,
                                     });
-                                    let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
-                                        connected: false,
-                                        device_info: device_info.clone(),
-                                        logs: logs.clone(),
-                                        error: Some(msg),
-                                    });
+                                    sync_session(
+                                        &mut secondary_session,
+                                        secondary_session_floor,
+                                        &mut secondary_session_cursor,
+                                        &secondary_logs,
+                                        &secondary_device_info,
+                                    );
+                                    match archive_session(&mut secondary_session, &session_dir) {
+                                        Ok(path) => secondary_logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "SYS".to_string(),
+                                            text: format!(
+                                                "Failed-connection Node-2 session archived to {}",
+                                                path.display()
+                                            ),
+                                            safety: None,
+                                        }),
+                                        Err(archive_err) => secondary_logs.push(HardwareLogEntry {
+                                            timestamp: Utc::now(),
+                                            direction: "ERR".to_string(),
+                                            text: format!(
+                                                "Could not archive failed-connection session: {archive_err}"
+                                            ),
+                                            safety: None,
+                                        }),
+                                    }
+                                    let _ = tx_hw_resp.send(
+                                        WorkerResponse::SecondaryHardwareStateUpdate {
+                                            connected: false,
+                                            device_info: secondary_device_info.clone(),
+                                            logs: secondary_logs.clone(),
+                                            session: secondary_session.clone(),
+                                            error: Some(msg),
+                                        },
+                                    );
                                 }
                             }
                         }
-                    }
+                        WorkerCommand::DisconnectSecondaryHardware => {
+                            let _ = secondary_adapter.disconnect();
+                            secondary_device_info = WioE5DeviceInfo::default();
+                            secondary_logs.push(HardwareLogEntry {
+                                timestamp: Utc::now(),
+                                direction: "SYS".to_string(),
+                                text: "Node-2 disconnected serial port".to_string(),
+                                safety: None,
+                            });
+                            sync_session(
+                                &mut secondary_session,
+                                secondary_session_floor,
+                                &mut secondary_session_cursor,
+                                &secondary_logs,
+                                &secondary_device_info,
+                            );
+                            match archive_session(&mut secondary_session, &session_dir) {
+                                Ok(path) => secondary_logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "SYS".to_string(),
+                                    text: format!("Node-2 session archived to {}", path.display()),
+                                    safety: None,
+                                }),
+                                Err(e) => secondary_logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "ERR".to_string(),
+                                    text: format!("Could not archive Node-2 session: {e}"),
+                                    safety: None,
+                                }),
+                            }
+                            let _ = tx_hw_resp.send(WorkerResponse::SecondaryHardwareStateUpdate {
+                                connected: false,
+                                device_info: secondary_device_info.clone(),
+                                logs: secondary_logs.clone(),
+                                session: secondary_session.clone(),
+                                error: None,
+                            });
+                        }
+                        WorkerCommand::SendSecondaryHardwareCommand { raw, confirmed } => {
+                            let res = Self::exec_and_log(
+                                &mut secondary_adapter,
+                                &raw,
+                                confirmed,
+                                &mut secondary_device_info,
+                                &mut secondary_logs,
+                            );
+                            if let Ok(ref raw_resp) = res {
+                                let frames = rx_acc_1.push_chunk(raw_resp);
+                                if !frames.is_empty() {
+                                    let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq, 1);
+                                    let _ =
+                                        tx_hw_resp.send(WorkerResponse::HardwareRxPackets(pkts));
+                                }
+                            }
+                            sync_session(
+                                &mut secondary_session,
+                                secondary_session_floor,
+                                &mut secondary_session_cursor,
+                                &secondary_logs,
+                                &secondary_device_info,
+                            );
+                            let _ = tx_hw_resp.send(WorkerResponse::SecondaryHardwareStateUpdate {
+                                connected: secondary_adapter.is_connected(),
+                                device_info: secondary_device_info.clone(),
+                                logs: secondary_logs.clone(),
+                                session: secondary_session.clone(),
+                                error: res.err(),
+                            });
+                        }
+                        _ => {}
+                    },
+                    Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => break,
+                }
+
+                // Always poll both connected Wio-E5 ports for unsolicited RX frames (even during active TX)
+                {
+                    if adapter.is_connected() {
+                        match adapter.poll_unsolicited() {
+                            Ok(Some(resp)) => {
+                                parse_wio_e5_response(&resp.raw, &mut device_info);
+                                logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "RX".to_string(),
+                                    text: resp.raw.clone(),
+                                    safety: None,
+                                });
+                                let frames = rx_acc_1.push_chunk(&resp.raw);
+                                if !frames.is_empty() {
+                                    let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq, 1);
+                                    let _ =
+                                        tx_hw_resp.send(WorkerResponse::HardwareRxPackets(pkts));
+                                }
+                                let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
+                                    connected: adapter.is_connected(),
+                                    device_info: device_info.clone(),
+                                    logs: logs.clone(),
+                                    session: session.clone(),
+                                    error: None,
+                                });
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                let msg = e.to_string();
+                                let _ = adapter.disconnect();
+                                logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "ERR".to_string(),
+                                    text: msg.clone(),
+                                    safety: None,
+                                });
+                                sync_session(
+                                    &mut session,
+                                    session_floor,
+                                    &mut session_cursor,
+                                    &logs,
+                                    &device_info,
+                                );
+                                match archive_session(&mut session, &session_dir) {
+                                    Ok(path) => logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "SYS".to_string(),
+                                        text: format!(
+                                            "Hardware session archived after transport error to {}",
+                                            path.display()
+                                        ),
+                                        safety: None,
+                                    }),
+                                    Err(archive_err) => logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "ERR".to_string(),
+                                        text: format!(
+                                            "Could not archive hardware session: {archive_err}"
+                                        ),
+                                        safety: None,
+                                    }),
+                                }
+                                sync_session(
+                                    &mut session,
+                                    session_floor,
+                                    &mut session_cursor,
+                                    &logs,
+                                    &device_info,
+                                );
+                                let _ = tx_hw_resp.send(WorkerResponse::HardwareStateUpdate {
+                                    connected: false,
+                                    device_info: device_info.clone(),
+                                    logs: logs.clone(),
+                                    session: session.clone(),
+                                    error: Some(msg),
+                                });
+                            }
+                        }
+                    }
+                    if secondary_adapter.is_connected() {
+                        match secondary_adapter.poll_unsolicited() {
+                            Ok(Some(resp)) => {
+                                parse_wio_e5_response(&resp.raw, &mut secondary_device_info);
+                                secondary_logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "RX".to_string(),
+                                    text: resp.raw.clone(),
+                                    safety: None,
+                                });
+                                let frames = rx_acc_2.push_chunk(&resp.raw);
+                                if !frames.is_empty() {
+                                    let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq, 2);
+                                    let _ =
+                                        tx_hw_resp.send(WorkerResponse::HardwareRxPackets(pkts));
+                                }
+                                sync_session(
+                                    &mut secondary_session,
+                                    secondary_session_floor,
+                                    &mut secondary_session_cursor,
+                                    &secondary_logs,
+                                    &secondary_device_info,
+                                );
+                                let _ =
+                                    tx_hw_resp.send(WorkerResponse::SecondaryHardwareStateUpdate {
+                                        connected: secondary_adapter.is_connected(),
+                                        device_info: secondary_device_info.clone(),
+                                        logs: secondary_logs.clone(),
+                                        session: secondary_session.clone(),
+                                        error: None,
+                                    });
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                let msg = e.to_string();
+                                let _ = secondary_adapter.disconnect();
+                                secondary_logs.push(HardwareLogEntry {
+                                    timestamp: Utc::now(),
+                                    direction: "ERR".to_string(),
+                                    text: msg.clone(),
+                                    safety: None,
+                                });
+                                sync_session(
+                                    &mut secondary_session,
+                                    secondary_session_floor,
+                                    &mut secondary_session_cursor,
+                                    &secondary_logs,
+                                    &secondary_device_info,
+                                );
+                                match archive_session(&mut secondary_session, &session_dir) {
+                                    Ok(path) => secondary_logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "SYS".to_string(),
+                                        text: format!(
+                                            "Node-2 session archived after transport error to {}",
+                                            path.display()
+                                        ),
+                                        safety: None,
+                                    }),
+                                    Err(archive_err) => secondary_logs.push(HardwareLogEntry {
+                                        timestamp: Utc::now(),
+                                        direction: "ERR".to_string(),
+                                        text: format!(
+                                            "Could not archive Node-2 session: {archive_err}"
+                                        ),
+                                        safety: None,
+                                    }),
+                                }
+                                sync_session(
+                                    &mut secondary_session,
+                                    secondary_session_floor,
+                                    &mut secondary_session_cursor,
+                                    &secondary_logs,
+                                    &secondary_device_info,
+                                );
+                                let _ =
+                                    tx_hw_resp.send(WorkerResponse::SecondaryHardwareStateUpdate {
+                                        connected: false,
+                                        device_info: secondary_device_info.clone(),
+                                        logs: secondary_logs.clone(),
+                                        session: secondary_session.clone(),
+                                        error: Some(msg),
+                                    });
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -519,8 +1142,12 @@ impl SimulationWorker {
                     | WorkerCommand::ConnectHardware { .. }
                     | WorkerCommand::DisconnectHardware
                     | WorkerCommand::SendHardwareCommand { .. }
+                    | WorkerCommand::ConnectSecondaryHardware { .. }
+                    | WorkerCommand::DisconnectSecondaryHardware
+                    | WorkerCommand::SendSecondaryHardwareCommand { .. }
                     | WorkerCommand::QueryHardwareInfo
-                    | WorkerCommand::ClearHardwareLogs) => {
+                    | WorkerCommand::ClearHardwareLogs
+                    | WorkerCommand::SetRfVerification { .. }) => {
                         let _ = tx_hw.send(hw_cmd);
                     }
                 }
@@ -528,13 +1155,18 @@ impl SimulationWorker {
         })
     }
 
-    fn frames_to_packets(frames: Vec<HardwareRxFrame>, rx_seq: &mut u32) -> Vec<Packet> {
+    fn frames_to_packets(
+        frames: Vec<HardwareRxFrame>,
+        rx_seq: &mut u32,
+        rx_node_id: u32,
+    ) -> Vec<Packet> {
         let now_ms = Utc::now().timestamp_millis().max(0) as u64;
+        let default_src = if rx_node_id == 2 { 1 } else { 2 };
         frames
             .into_iter()
             .map(|frame| {
-                let mut src = NodeId(0);
-                let mut dst = NodeId(1);
+                let mut src = NodeId(default_src);
+                let mut dst = NodeId(rx_node_id);
                 let mut seq = *rx_seq;
                 *rx_seq = rx_seq.wrapping_add(1);
                 let mut hop_count = 1u8;
@@ -559,7 +1191,8 @@ impl SimulationWorker {
                 }
 
                 let radio = RadioConfiguration::default();
-                let mut pkt = Packet::new(src, dst, seq, preview, &radio, now_ms);
+                let mut pkt =
+                    Packet::new(src, dst, seq, preview, &radio, now_ms, DataSource::Hardware);
                 pkt.payload = frame.payload_bytes;
                 pkt.status = PacketStatus::Delivered;
                 pkt.transmission_start_ms = Some(now_ms);
@@ -571,6 +1204,44 @@ impl SimulationWorker {
                 pkt
             })
             .collect()
+    }
+
+    fn probe_connected_device(
+        adapter: &mut SerialWioE5Adapter,
+        info: &mut WioE5DeviceInfo,
+        logs: &mut Vec<HardwareLogEntry>,
+    ) -> Option<String> {
+        let mut last_err = None;
+        for q in ["AT", "AT+VER", "AT+ID", "AT+MODE", "AT+DR"] {
+            if let Err(e) = Self::exec_and_log(adapter, q, false, info, logs) {
+                last_err = Some(e);
+            }
+        }
+        // Probe raw-LoRa test capability without failing connection if firmware restricts AT+TEST
+        let test_probe = Self::exec_and_log(adapter, "AT+TEST=?", false, info, logs).ok();
+        info.capabilities =
+            radwio_hardware::detect_device_capabilities(info.profile, info, test_probe.as_deref());
+        if !info.capabilities.supports_raw_lora_test
+            && matches!(
+                info.profile,
+                radwio_hardware::DeviceProfile::WioE5AtFirmware
+                    | radwio_hardware::DeviceProfile::WioE5Mini
+            )
+        {
+            info.profile = radwio_hardware::DeviceProfile::WioE5RestrictedAt;
+        }
+        logs.push(HardwareLogEntry {
+            timestamp: Utc::now(),
+            direction: "SYS".to_string(),
+            text: format!(
+                "Detected profile: {} (raw_lora={}, lorawan_at={})",
+                info.profile.label(),
+                info.capabilities.supports_raw_lora_test,
+                info.capabilities.supports_lorawan_at
+            ),
+            safety: None,
+        });
+        last_err
     }
 
     fn exec_and_log(
@@ -587,6 +1258,16 @@ impl SimulationWorker {
             text: cmd.raw.clone(),
             safety: Some(cmd.safety),
         });
+        if let Err(e) = enforce_rf_gate(&cmd, device_info.connection_state) {
+            let msg = e.to_string();
+            logs.push(HardwareLogEntry {
+                timestamp: Utc::now(),
+                direction: "ERR".to_string(),
+                text: msg.clone(),
+                safety: None,
+            });
+            return Err(msg);
+        }
         match adapter.send_command(&cmd) {
             Ok(resp) => {
                 parse_wio_e5_response(&resp.raw, device_info);
@@ -630,5 +1311,142 @@ impl SimulationWorker {
                 Err(msg)
             }
         }
+    }
+}
+
+/// Directory for durable hardware validation session logs.
+fn session_output_dir(db_path: &str) -> PathBuf {
+    let base = if db_path.is_empty() || db_path == ":memory:" {
+        std::env::current_dir().unwrap_or_default()
+    } else {
+        Path::new(db_path)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+    };
+    base.join("hardware_sessions")
+}
+
+/// Mirror newly appended live log entries into the durable session log.
+fn sync_session(
+    session: &mut HardwareSessionLog,
+    floor: usize,
+    cursor: &mut usize,
+    logs: &[HardwareLogEntry],
+    device_info: &WioE5DeviceInfo,
+) {
+    let start = (*cursor).clamp(floor.min(logs.len()), logs.len());
+    for entry in logs.iter().skip(start) {
+        session.add_entry(entry.clone());
+    }
+    *cursor = logs.len();
+    session.device_info = Some(device_info.clone());
+}
+
+/// Finalize and write the session as JSON. Raw entries are preserved verbatim.
+fn archive_session(session: &mut HardwareSessionLog, dir: &Path) -> Result<PathBuf, String> {
+    if session.entries.is_empty() {
+        return Err("session has no entries".to_string());
+    }
+    if session.ended_at.is_none() {
+        session.finalize();
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("create session directory: {e}"))?;
+    let path = dir.join(format!("hardware-session-{}.json", session.session_id));
+    let json =
+        serde_json::to_string_pretty(session).map_err(|e| format!("serialize session: {e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("write session: {e}"))?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(direction: &str, text: &str) -> HardwareLogEntry {
+        HardwareLogEntry {
+            timestamp: Utc::now(),
+            direction: direction.to_string(),
+            text: text.to_string(),
+            safety: None,
+        }
+    }
+
+    #[test]
+    fn session_sync_mirrors_only_new_entries_and_counts_errors() {
+        let mut session = HardwareSessionLog::new("session-1".to_string());
+        let info = WioE5DeviceInfo::default();
+        let mut cursor = 0usize;
+        let logs = vec![
+            entry("TX", "AT"),
+            entry("RX", "+TEST: RXLRPKT 00"),
+            entry("ERR", "read failure"),
+            entry("SYS", "command timeout"),
+        ];
+
+        sync_session(&mut session, 0, &mut cursor, &logs, &info);
+        assert_eq!(session.entries.len(), 4);
+        assert_eq!(session.error_count, 1);
+        assert_eq!(session.timeout_count, 1);
+        assert_eq!(session.rx_frame_count, 1);
+
+        // Re-syncing with no new entries must not duplicate them.
+        sync_session(&mut session, 0, &mut cursor, &logs, &info);
+        assert_eq!(session.entries.len(), 4);
+
+        let mut grown = logs.clone();
+        grown.push(entry("RX", "+TEST: RXLRPKT 01"));
+        sync_session(&mut session, 0, &mut cursor, &grown, &info);
+        assert_eq!(session.entries.len(), 5);
+        assert_eq!(session.rx_frame_count, 2);
+    }
+
+    #[test]
+    fn session_sync_respects_clear_floor() {
+        let mut session = HardwareSessionLog::new("session-2".to_string());
+        let info = WioE5DeviceInfo::default();
+        let mut cursor = 0usize;
+        let logs = vec![entry("TX", "AT")];
+        sync_session(&mut session, 0, &mut cursor, &logs, &info);
+        assert_eq!(session.entries.len(), 1);
+
+        // The live monitor is cleared; the session keeps the old entry and only
+        // mirrors what happens after the new floor.
+        let cleared = Vec::new();
+        sync_session(&mut session, 0, &mut cursor, &cleared, &info);
+        assert_eq!(session.entries.len(), 1);
+
+        let fresh = vec![entry("SYS", "connected")];
+        sync_session(&mut session, 0, &mut cursor, &fresh, &info);
+        assert_eq!(session.entries.len(), 2);
+    }
+
+    #[test]
+    fn archive_session_writes_json_and_finalizes() {
+        let mut session = HardwareSessionLog::new(Uuid::new_v4().to_string());
+        session.add_entry(entry("SYS", "connected"));
+        let dir = std::env::temp_dir().join(format!("radwio-session-test-{}", Uuid::new_v4()));
+        let path = archive_session(&mut session, &dir).expect("archive should succeed");
+        assert!(path.exists());
+        assert!(session.ended_at.is_some());
+
+        let raw = std::fs::read_to_string(&path).expect("session file readable");
+        let parsed: HardwareSessionLog =
+            serde_json::from_str(&raw).expect("session JSON should round-trip");
+        assert_eq!(parsed.session_id, session.session_id);
+        assert_eq!(parsed.entries.len(), 1);
+        assert!(parsed.ended_at.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn archive_session_rejects_empty_session() {
+        let mut session = HardwareSessionLog::new("empty".to_string());
+        let dir = std::env::temp_dir().join(format!("radwio-session-test-{}", Uuid::new_v4()));
+        assert!(archive_session(&mut session, &dir).is_err());
+        assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

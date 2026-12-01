@@ -164,4 +164,31 @@ mod tests {
         });
         assert!(lost, "Partitioned end node must report route failure");
     }
+
+    #[test]
+    fn test_eu868_duty_cycle_enforcement_blocks_back_to_back_tx() {
+        let mut topology = NetworkTopology::create_default_star();
+        for node in topology.nodes.values_mut() {
+            node.packet_loss_rate = 0.0;
+        }
+        let mut sim = SimulationEngine::new(topology, 123);
+        sim.config.regional_band = RegionalBand::EU868;
+        sim.config.enforce_duty_cycle = true;
+
+        // Trigger two immediate transmissions from NodeId(2) at t=0
+        sim.trigger_immediate_transmission(NodeId(2), "FIRST_PKT");
+        sim.trigger_immediate_transmission(NodeId(2), "SECOND_PKT");
+        sim.step_until(5_000);
+
+        let dc_lost = sim.packet_history.iter().any(|p| {
+            p.status == PacketStatus::Lost
+                && p.loss_reason
+                    .as_deref()
+                    .is_some_and(|r| r.contains("Duty cycle limit exceeded"))
+        });
+        assert!(
+            dc_lost,
+            "Second immediate EU868 packet must be blocked by 1% duty-cycle enforcement"
+        );
+    }
 }

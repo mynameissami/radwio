@@ -69,7 +69,7 @@ impl PowerView {
                             Some("Specify measured device & supply voltage (never assumed to be Wio-E5)"),
                         );
 
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new("CSV Path").size(12.5).color(p.text_secondary),
                             );
@@ -84,7 +84,12 @@ impl PowerView {
                                     primary_button(ui, "Load CSV File").clicked()
                                 })
                                 .inner;
-                            if clicked_load {
+                            let clicked_reload = ui
+                                .add_enabled_ui(has_path && dataset.is_some(), |ui| {
+                                    secondary_button(ui, "Quick Reload").clicked()
+                                })
+                                .inner;
+                            if clicked_load || clicked_reload {
                                 match std::fs::read_to_string(csv_path_input.trim()) {
                                     Ok(content) => {
                                         let name = std::path::Path::new(csv_path_input.trim())

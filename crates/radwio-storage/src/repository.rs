@@ -107,11 +107,10 @@ impl<'a> ExperimentRepository<'a> {
             let configuration_json: String = row.get(10)?;
             let notes: String = row.get(11)?;
 
-            let source_type = match source_str.as_str() {
-                "Hardware" => DataSource::Hardware,
-                "ImportedMeasurement" => DataSource::ImportedMeasurement,
-                _ => DataSource::Simulation,
-            };
+            // Legacy rows may predate a provenance label; they were simulation
+            // records, so fall back to Simulation only for unknown/absent text.
+            let source_type =
+                DataSource::from_str_opt(&source_str).unwrap_or(DataSource::Simulation);
 
             let created_at = DateTime::parse_from_rfc3339(&created_str)
                 .map(|dt| dt.with_timezone(&Utc))
@@ -165,11 +164,10 @@ impl<'a> ExperimentRepository<'a> {
             let configuration_json: String = row.get(10)?;
             let notes: String = row.get(11)?;
 
-            let source_type = match source_str.as_str() {
-                "Hardware" => DataSource::Hardware,
-                "ImportedMeasurement" => DataSource::ImportedMeasurement,
-                _ => DataSource::Simulation,
-            };
+            // Legacy rows may predate a provenance label; they were simulation
+            // records, so fall back to Simulation only for unknown/absent text.
+            let source_type =
+                DataSource::from_str_opt(&source_str).unwrap_or(DataSource::Simulation);
 
             let created_at = DateTime::parse_from_rfc3339(&created_str)
                 .map(|dt| dt.with_timezone(&Utc))
@@ -248,8 +246,8 @@ impl<'a> ExperimentRepository<'a> {
             INSERT OR REPLACE INTO packets (
                 id, experiment_id, source_id, destination_id, sequence_number,
                 spreading_factor, tx_power, airtime_ms, status, payload_preview,
-                created_at_ms, completed_at_ms, rssi_dbm, snr_db
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                created_at_ms, completed_at_ms, rssi_dbm, snr_db, source
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
             "#,
         )?;
 
@@ -270,6 +268,7 @@ impl<'a> ExperimentRepository<'a> {
                 p.completed_at_ms.map(|v| v as i64),
                 p.rssi_dbm,
                 p.snr_db,
+                p.source.as_str(),
             ])?;
         }
 
@@ -284,7 +283,7 @@ impl<'a> ExperimentRepository<'a> {
             r#"
             SELECT id, source_id, destination_id, sequence_number,
                    spreading_factor, tx_power, airtime_ms, status, payload_preview,
-                   created_at_ms, completed_at_ms, rssi_dbm, snr_db
+                   created_at_ms, completed_at_ms, rssi_dbm, snr_db, source
             FROM packets WHERE experiment_id = ?1 ORDER BY created_at_ms ASC
             "#,
         )?;
@@ -304,6 +303,7 @@ impl<'a> ExperimentRepository<'a> {
             let completed_at_ms: Option<i64> = row.get(10)?;
             let rssi_dbm: Option<f64> = row.get(11)?;
             let snr_db: Option<f64> = row.get(12)?;
+            let source_str: String = row.get(13)?;
 
             let sf = match sf_val {
                 7 => SpreadingFactor::SF7,
@@ -339,6 +339,10 @@ impl<'a> ExperimentRepository<'a> {
                 completed_at_ms: completed_at_ms.map(|v| v.max(0) as u64),
                 rssi_dbm: rssi_dbm.map(|v| v as f32),
                 snr_db: snr_db.map(|v| v as f32),
+                // The migration backfills legacy rows as Simulation; a corrupt
+                // or unknown label is likewise treated as legacy simulation
+                // rather than silently converted into a measured record.
+                source: DataSource::from_str_opt(&source_str).unwrap_or(DataSource::Simulation),
                 retry_attempt: 0,
                 is_duplicate: false,
                 ack_received: false,

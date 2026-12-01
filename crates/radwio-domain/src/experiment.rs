@@ -2,12 +2,12 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DataSource {
-    #[default]
     Simulation,
     Hardware,
     ImportedMeasurement,
+    Inferred,
 }
 
 impl DataSource {
@@ -16,6 +16,21 @@ impl DataSource {
             DataSource::Simulation => "Simulation",
             DataSource::Hardware => "Hardware",
             DataSource::ImportedMeasurement => "ImportedMeasurement",
+            DataSource::Inferred => "Inferred",
+        }
+    }
+
+    /// Parses a persisted provenance label.
+    ///
+    /// Returns `None` for unknown labels instead of silently reclassifying
+    /// the data, so callers can decide how to handle corrupt/legacy values.
+    pub fn from_str_opt(value: &str) -> Option<Self> {
+        match value {
+            "Simulation" => Some(DataSource::Simulation),
+            "Hardware" => Some(DataSource::Hardware),
+            "ImportedMeasurement" => Some(DataSource::ImportedMeasurement),
+            "Inferred" => Some(DataSource::Inferred),
+            _ => None,
         }
     }
 }

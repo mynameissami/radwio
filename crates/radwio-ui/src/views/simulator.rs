@@ -11,13 +11,15 @@ pub struct SimulatorView;
 
 impl SimulatorView {
     #[allow(clippy::too_many_arguments)]
-    #[allow(unused_variables)]
     pub fn show(
         ui: &mut Ui,
         seed: &mut u64,
         speed_factor: &mut f64,
         sim_config: &mut SimulationConfig,
         playback: &mut PlaybackState,
+        total_events: usize,
+        total_packets: usize,
+        on_reset: &mut bool,
         on_config_changed: &mut bool,
         on_step_once: &mut bool,
         on_reseed: &mut bool,
@@ -45,6 +47,11 @@ impl SimulatorView {
                 } else {
                     status_pill(ui, "Star Topology", Status::Neutral);
                 }
+                status_pill(
+                    ui,
+                    &format!("{} Events · {} Packets", total_events, total_packets),
+                    Status::Neutral,
+                );
             });
             ui.label(
                 RichText::new(
@@ -99,6 +106,17 @@ impl SimulatorView {
                         );
 
                         ui.horizontal_wrapped(|ui| {
+                            if *playback == PlaybackState::Running {
+                                if secondary_button(ui, "Pause").clicked() {
+                                    *playback = PlaybackState::Paused;
+                                }
+                            } else if primary_button(ui, "Run").clicked() {
+                                *playback = PlaybackState::Running;
+                            }
+                            if secondary_button(ui, "Reset").clicked() {
+                                *on_reset = true;
+                            }
+                            ui.add_space(8.0);
                             ui.label(RichText::new("Speed:").size(13.0).color(p.text_secondary));
                             for &mult in &[1.0_f64, 2.0, 5.0, 10.0] {
                                 let selected = (*speed_factor - mult).abs() < 0.01;
@@ -146,10 +164,12 @@ impl SimulatorView {
                             if secondary_button(ui, "Step 1 Event").clicked() {
                                 *on_step_once = true;
                             }
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new("Live events:").size(12.0).color(p.text_secondary));
-                                ui.label(RichText::new(format!("{}", batch_event_count)).size(12.0).color(p.text_primary));
-                            });
+                            for &cnt in &[100_usize, 500, 1000] {
+                                if secondary_button(ui, format!("{} events", cnt)).clicked() {
+                                    *batch_event_count = cnt;
+                                    *on_batch_run = true;
+                                }
+                            }
                         });
                     });
 
@@ -210,11 +230,38 @@ impl SimulatorView {
                                 topology.rebuild_links();
                                 *on_config_changed = true;
                             }
+                            if ui
+                                .checkbox(&mut sim_config.enforce_duty_cycle, "Enforce Duty Cycle")
+                                .changed()
+                            {
+                                *on_config_changed = true;
+                            }
                         });
 
                         ui.add_space(6.0);
 
                         ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Regional Band")
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                            egui::ComboBox::from_id_salt("sim_band_cb")
+                                .selected_text(sim_config.regional_band.label())
+                                .show_ui(ui, |ui| {
+                                    for &band in RegionalBand::all() {
+                                        if ui
+                                            .selectable_value(
+                                                &mut sim_config.regional_band,
+                                                band,
+                                                band.label(),
+                                            )
+                                            .changed()
+                                        {
+                                            *on_config_changed = true;
+                                        }
+                                    }
+                                });
                             ui.label(
                                 RichText::new("Path-Loss Exp")
                                     .size(12.0)

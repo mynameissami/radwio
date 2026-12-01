@@ -2,7 +2,7 @@ use crate::icons::Icons;
 use crate::theme::Theme;
 use crate::widgets::{primary_button, secondary_button};
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
-use radwio_hardware::{SerialPortInfo, WioE5DeviceInfo};
+use radwio_hardware::{DeviceProfile, SerialPortInfo, WioE5DeviceInfo};
 
 pub struct DeviceStatusWidget;
 
@@ -11,6 +11,8 @@ impl DeviceStatusWidget {
     pub fn show(
         ui: &mut Ui,
         is_connected: bool,
+        secondary_connected: bool,
+        device_profile: DeviceProfile,
         selected_port: &mut String,
         discovered_ports: &[SerialPortInfo],
         device_info: &WioE5DeviceInfo,
@@ -88,12 +90,20 @@ impl DeviceStatusWidget {
                         });
 
                     if !is_connected {
-                        ui.label(
-                            RichText::new(format!("{} ports", discovered_ports.len()))
-                                .size(10.5)
-                                .color(p.text_disabled),
-                        );
+                        let port_hint = if discovered_ports.len() >= 2 {
+                            format!("{} ports (2 nodes)", discovered_ports.len())
+                        } else {
+                            format!("{} ports", discovered_ports.len())
+                        };
+                        ui.label(RichText::new(port_hint).size(10.5).color(p.text_disabled));
+                    } else if secondary_connected {
+                        ui.label(RichText::new("2 nodes active").size(10.5).color(p.ok));
                     }
+                    ui.label(
+                        RichText::new(device_profile.label())
+                            .size(10.0)
+                            .color(p.text_disabled),
+                    );
                 });
 
                 ui.add_space(6.0);

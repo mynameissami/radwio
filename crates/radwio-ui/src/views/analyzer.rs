@@ -2,11 +2,137 @@
 
 use crate::components::{HexViewer, SignalMeter};
 use crate::theme::Theme;
-use crate::widgets::{secondary_button, status_pill, Status};
+use crate::widgets::{card, primary_button, secondary_button, section_header, status_pill, Status};
 use egui::{CursorIcon, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
-use radwio_analytics::NetworkAnalytics;
+use radwio_analytics::{CommunicationStats, NetworkAnalytics, PingSample, RttStats};
 use radwio_domain::prelude::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WioRadioRole {
+    TxOnly,
+    RxOnly,
+    #[default]
+    TxAndRx,
+}
+
+impl WioRadioRole {
+    pub fn all() -> &'static [WioRadioRole] {
+        &[
+            WioRadioRole::TxOnly,
+            WioRadioRole::RxOnly,
+            WioRadioRole::TxAndRx,
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::TxOnly => "TX (Sending)",
+            Self::RxOnly => "RX (Receiving)",
+            Self::TxAndRx => "Both (TX + RX)",
+        }
+    }
+
+    pub fn can_tx(&self) -> bool {
+        matches!(self, Self::TxOnly | Self::TxAndRx)
+    }
+
+    pub fn can_rx(&self) -> bool {
+        matches!(self, Self::RxOnly | Self::TxAndRx)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TxHistoryEntry {
+    pub seq: u32,
+    pub payload_preview: String,
+    pub status: String,
+    pub timestamp_label: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CommTestState {
+    pub is_hex: bool,
+    pub payload_input: String,
+    pub packet_count: u32,
+    pub interval_ms: u64,
+    pub next_seq: u32,
+    pub burst_remaining: u32,
+    pub tx_history: Vec<TxHistoryEntry>,
+    pub ping_count: u32,
+    pub ping_timeout_ms: u64,
+    pub ping_samples: Vec<PingSample>,
+    pub ping_in_flight: bool,
+    pub expected_packets_override: Option<u64>,
+    pub continuous_rx_enabled: bool,
+    pub node1_role: WioRadioRole,
+    pub node2_role: WioRadioRole,
+    // Action signals consumed by RadwioApp
+    pub trigger_send_once: bool,
+    pub trigger_start_burst: bool,
+    pub trigger_stop_burst: bool,
+    pub trigger_run_ping: bool,
+    pub trigger_clear_history: bool,
+    pub apply_node1_role: bool,
+    pub apply_node2_role: bool,
+}
+
+impl Default for CommTestState {
+    fn default() -> Self {
+        Self {
+            is_hex: false,
+            payload_input: "CMD:PING".to_string(),
+            packet_count: 5,
+            interval_ms: 1000,
+            next_seq: 1,
+            burst_remaining: 0,
+            tx_history: Vec::new(),
+            ping_count: 5,
+            ping_timeout_ms: 2000,
+            ping_samples: Vec::new(),
+            ping_in_flight: false,
+            expected_packets_override: None,
+            continuous_rx_enabled: true,
+            node1_role: WioRadioRole::TxAndRx,
+            node2_role: WioRadioRole::TxAndRx,
+            trigger_send_once: false,
+            trigger_start_burst: false,
+            trigger_stop_burst: false,
+            trigger_run_ping: false,
+            trigger_clear_history: false,
+            apply_node1_role: false,
+            apply_node2_role: false,
+        }
+    }
+}
+
+impl CommTestState {
+    /// Decode user input (Text or Hex) into raw payload bytes.
+    pub fn decoded_payload(&self) -> Result<Vec<u8>, String> {
+        if !self.is_hex {
+            return Ok(self.payload_input.as_bytes().to_vec());
+        }
+        let cleaned: String = self
+            .payload_input
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != ':' && *c != '-')
+            .collect();
+        if cleaned.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !cleaned.len().is_multiple_of(2) {
+            return Err("Hex payload must have an even number of nibbles".to_string());
+        }
+        let mut out = Vec::with_capacity(cleaned.len() / 2);
+        for i in (0..cleaned.len()).step_by(2) {
+            let byte = u8::from_str_radix(&cleaned[i..i + 2], 16)
+                .map_err(|_| format!("Invalid hex byte '{}'", &cleaned[i..i + 2]))?;
+            out.push(byte);
+        }
+        Ok(out)
+    }
+}
 
 #[derive(Default)]
 pub struct AnalyzerFilters {
@@ -14,6 +140,7 @@ pub struct AnalyzerFilters {
     pub source_filter: Option<NodeId>,
     pub status_filter: Option<PacketStatus>,
     pub show_events_timeline: bool,
+    pub show_comm_test: bool,
 }
 
 pub struct AnalyzerView;
@@ -29,6 +156,7 @@ impl AnalyzerView {
         data_source: DataSource,
         filters: &mut AnalyzerFilters,
         selected_packet_id: &mut Option<PacketId>,
+        comm_test: &mut CommTestState,
     ) {
         let p = Theme::p();
         let analytics =
@@ -56,8 +184,13 @@ impl AnalyzerView {
                 );
                 ui.add_space(10.0);
 
-                for (lbl, is_events) in [("Packets", false), ("Event Timeline", true)] {
-                    let active = filters.show_events_timeline == is_events;
+                for (lbl, is_events, is_comm) in [
+                    ("Packets", false, false),
+                    ("Event Timeline", true, false),
+                    ("Comm Test & Ping", false, true),
+                ] {
+                    let active = filters.show_events_timeline == is_events
+                        && filters.show_comm_test == is_comm;
                     let fill = if active { p.bg_selected } else { p.bg_panel };
                     let stroke_col = if active { p.text_primary } else { p.border };
                     let text_col = if active {
@@ -75,6 +208,7 @@ impl AnalyzerView {
                         .clicked()
                     {
                         filters.show_events_timeline = is_events;
+                        filters.show_comm_test = is_comm;
                     }
                 }
 
@@ -172,6 +306,7 @@ impl AnalyzerView {
                                 DataSource::Simulation => "Simulation",
                                 DataSource::Hardware => "Hardware",
                                 DataSource::ImportedMeasurement => "Imported",
+                                DataSource::Inferred => "Inferred",
                             };
                             status_pill(ui, prov, Status::Accent);
                             ui.add_space(6.0);
@@ -287,6 +422,10 @@ impl AnalyzerView {
             ui.separator();
             ui.add_space(4.0);
 
+            if filters.show_comm_test {
+                Self::show_comm_test(ui, packets, topology, data_source, comm_test);
+                return;
+            }
             if filters.show_events_timeline {
                 Self::show_events_timeline(ui, events, filters, selected_packet_id);
                 return;
@@ -817,5 +956,431 @@ impl AnalyzerView {
                 None,
             ),
         }
+    }
+
+    fn show_comm_test(
+        ui: &mut Ui,
+        packets: &[Packet],
+        topology: &NetworkTopology,
+        data_source: DataSource,
+        comm: &mut CommTestState,
+    ) {
+        let p = Theme::p();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // 2.1 Packet Transmission
+                card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    section_header(
+                        ui,
+                        "",
+                        "Packet Transmission & Burst Generator",
+                        Some("Text or hexadecimal payloads with sequence tracking & confirmation history"),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut comm.is_hex, false, "Text");
+                        ui.selectable_value(&mut comm.is_hex, true, "Hex");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut comm.payload_input)
+                                .hint_text(if comm.is_hex {
+                                    "48 45 4C 4C 4F"
+                                } else {
+                                    "CMD:PING"
+                                })
+                                .desired_width(220.0),
+                        );
+                        ui.label(RichText::new("Count").size(12.0).color(p.text_secondary));
+                        ui.add(egui::DragValue::new(&mut comm.packet_count).range(1..=100));
+                        ui.label(
+                            RichText::new("Interval (ms)")
+                                .size(12.0)
+                                .color(p.text_secondary),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut comm.interval_ms)
+                                .speed(50.0)
+                                .range(200..=60_000),
+                        );
+                        ui.label(RichText::new("Next Seq").size(12.0).color(p.text_secondary));
+                        ui.add(egui::DragValue::new(&mut comm.next_seq).range(1..=u32::MAX));
+                    });
+
+                    ui.add_space(4.0);
+                    match comm.decoded_payload() {
+                        Ok(bytes) => {
+                            let hex_preview: String = bytes
+                                .iter()
+                                .take(24)
+                                .map(|b| format!("{:02X}", b))
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            ui.label(
+                                RichText::new(format!(
+                                    "Preview ({} bytes): {}",
+                                    bytes.len(),
+                                    if hex_preview.is_empty() {
+                                        "<empty>".to_string()
+                                    } else {
+                                        hex_preview
+                                    }
+                                ))
+                                .family(egui::FontFamily::Monospace)
+                                .size(11.5)
+                                .color(p.text_secondary),
+                            );
+                        }
+                        Err(err) => {
+                            ui.label(RichText::new(err).size(11.5).color(p.err));
+                        }
+                    }
+
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("Wio-Node-1 Mode:")
+                                .size(12.0)
+                                .color(p.text_secondary),
+                        );
+                        for &role in WioRadioRole::all() {
+                            if ui
+                                .selectable_value(&mut comm.node1_role, role, role.label())
+                                .changed()
+                            {
+                                comm.apply_node1_role = true;
+                            }
+                        }
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("Wio-Node-2 Mode:")
+                                .size(12.0)
+                                .color(p.text_secondary),
+                        );
+                        for &role in WioRadioRole::all() {
+                            if ui
+                                .selectable_value(&mut comm.node2_role, role, role.label())
+                                .changed()
+                            {
+                                comm.apply_node2_role = true;
+                            }
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    let valid_payload = comm.decoded_payload().is_ok();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_enabled_ui(valid_payload, |ui| {
+                            if primary_button(ui, "Send Once").clicked() {
+                                comm.trigger_send_once = true;
+                            }
+                            if comm.burst_remaining == 0 {
+                                if secondary_button(
+                                    ui,
+                                    format!("Send Burst ({}x)", comm.packet_count),
+                                )
+                                .clicked()
+                                {
+                                    comm.trigger_start_burst = true;
+                                }
+                            } else if secondary_button(
+                                ui,
+                                format!("Stop Burst ({} left)", comm.burst_remaining),
+                            )
+                            .clicked()
+                            {
+                                comm.trigger_stop_burst = true;
+                            }
+                        });
+                        if secondary_button(ui, "Clear History").clicked() {
+                            comm.trigger_clear_history = true;
+                        }
+                        ui.checkbox(&mut comm.continuous_rx_enabled, "Continuous RX");
+                        if data_source == DataSource::Hardware && topology.nodes.len() < 2 {
+                            status_pill(
+                                ui,
+                                "Single Wio-E5 (local TX/RX only; 2nd radio needed for RF link)",
+                                Status::Warn,
+                            );
+                        } else if data_source == DataSource::Hardware {
+                            status_pill(ui, "Dual Wio-E5 Link Ready", Status::Ok);
+                        }
+                    });
+
+                    if !comm.tx_history.is_empty() {
+                        ui.add_space(6.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("comm_tx_hist_scroll")
+                            .max_height(100.0)
+                            .show(ui, |ui| {
+                                for entry in comm.tx_history.iter().rev().take(20) {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "[{}] seq={} '{}' -> {}",
+                                                entry.timestamp_label,
+                                                entry.seq,
+                                                entry.payload_preview,
+                                                entry.status
+                                            ))
+                                            .family(egui::FontFamily::Monospace)
+                                            .size(11.0)
+                                            .color(if entry.error.is_some() {
+                                                p.err
+                                            } else {
+                                                p.text_secondary
+                                            }),
+                                        );
+                                        if let Some(ref e) = entry.error {
+                                            ui.label(RichText::new(e).size(11.0).color(p.err));
+                                        }
+                                    });
+                                }
+                            });
+                    }
+                });
+
+                ui.add_space(8.0);
+
+                // 2.2 Live Received Messages (both nodes, real-time from `packets`)
+                card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    section_header(
+                        ui,
+                        "",
+                        "Received Messages (Live RX)",
+                        Some("Real packets captured from connected devices / simulation — zero fabricated entries"),
+                    );
+                    let rx_packets: Vec<&Packet> = packets
+                        .iter()
+                        .filter(|pk| {
+                            pk.status == PacketStatus::Delivered
+                                || pk.source == DataSource::Hardware
+                        })
+                        .collect();
+                    let n1_rx = rx_packets
+                        .iter()
+                        .filter(|pk| pk.header.destination_id == NodeId(1))
+                        .count();
+                    let n2_rx = rx_packets
+                        .iter()
+                        .filter(|pk| pk.header.destination_id == NodeId(2))
+                        .count();
+                    ui.horizontal_wrapped(|ui| {
+                        Self::metric_chip(
+                            ui,
+                            "Total RX",
+                            &format!("{}", rx_packets.len()),
+                            p.accent_green,
+                        );
+                        Self::metric_chip(ui, "Node-1 RX", &format!("{}", n1_rx), p.text_primary);
+                        Self::metric_chip(ui, "Node-2 RX", &format!("{}", n2_rx), p.text_primary);
+                    });
+                    ui.add_space(4.0);
+                    if rx_packets.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "No received packets yet. Ensure both nodes are connected and armed with matching Regional Band + 50-ohm antenna.",
+                            )
+                            .size(11.5)
+                            .color(p.text_secondary),
+                        );
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("comm_rx_live_scroll")
+                            .max_height(120.0)
+                            .show(ui, |ui| {
+                                for pk in rx_packets.iter().rev().take(25) {
+                                    let rssi_s = pk
+                                        .rssi_dbm
+                                        .map(|r| format!("{:.0} dBm", r))
+                                        .unwrap_or_else(|| "—".to_string());
+                                    let snr_s = pk
+                                        .snr_db
+                                        .map(|s| format!("{:.1} dB", s))
+                                        .unwrap_or_else(|| "—".to_string());
+                                    let hex_s: String = pk
+                                        .payload
+                                        .iter()
+                                        .take(16)
+                                        .map(|b| format!("{:02X}", b))
+                                        .collect::<Vec<_>>()
+                                        .join(" ");
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "#{} {} -> {} | '{}' | RSSI {} | SNR {} | {}B [{}]",
+                                            pk.header.sequence_number,
+                                            pk.header.source_id,
+                                            pk.header.destination_id,
+                                            pk.payload_preview,
+                                            rssi_s,
+                                            snr_s,
+                                            pk.payload.len(),
+                                            hex_s
+                                        ))
+                                        .family(egui::FontFamily::Monospace)
+                                        .size(11.0)
+                                        .color(p.accent_green),
+                                    );
+                                }
+                            });
+                    }
+                });
+
+                ui.add_space(8.0);
+
+                // 2.3 Communication Statistics
+                let comm_stats =
+                    CommunicationStats::compute(packets, comm.expected_packets_override);
+                card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    section_header(
+                        ui,
+                        "",
+                        "Communication Statistics (PDR, Missing Sequences & Signal Distribution)",
+                        Some("PDR = (Unique Received / Expected) x 100 · Duplicates & out-of-order tracked separately"),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        Self::metric_chip(
+                            ui,
+                            "TX",
+                            &format!("{}", comm_stats.total_transmitted),
+                            p.text_primary,
+                        );
+                        Self::metric_chip(
+                            ui,
+                            "Unique RX",
+                            &format!("{}", comm_stats.total_received),
+                            p.accent_green,
+                        );
+                        Self::metric_chip(
+                            ui,
+                            "PDR",
+                            &format!("{:.1}%", comm_stats.pdr_pct),
+                            p.accent_green,
+                        );
+                        Self::metric_chip(
+                            ui,
+                            "Loss",
+                            &format!("{:.1}%", comm_stats.loss_pct),
+                            p.err,
+                        );
+                        Self::metric_chip(
+                            ui,
+                            "Duplicates",
+                            &format!("{}", comm_stats.duplicate_count),
+                            p.text_secondary,
+                        );
+                        Self::metric_chip(
+                            ui,
+                            "Out-of-Order",
+                            &format!("{}", comm_stats.out_of_order_count),
+                            p.warn,
+                        );
+                    });
+                    ui.add_space(4.0);
+                    let missing_str = if comm_stats.missing_sequences.is_empty() {
+                        "None".to_string()
+                    } else {
+                        let shown: Vec<String> = comm_stats
+                            .missing_sequences
+                            .iter()
+                            .take(12)
+                            .map(|s| s.to_string())
+                            .collect();
+                        if comm_stats.missing_sequences.len() > 12 {
+                            format!(
+                                "{} (+{} more)",
+                                shown.join(", "),
+                                comm_stats.missing_sequences.len() - 12
+                            )
+                        } else {
+                            shown.join(", ")
+                        }
+                    };
+                    ui.label(
+                        RichText::new(format!("Missing Sequences: {}", missing_str))
+                            .family(egui::FontFamily::Monospace)
+                            .size(11.5)
+                            .color(p.text_secondary),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        let rssi_str = comm_stats
+                            .rssi_histogram
+                            .iter()
+                            .map(|(k, v)| format!("{}: {}", k, v))
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        ui.label(
+                            RichText::new(format!("RSSI Dist: {}", rssi_str))
+                                .family(egui::FontFamily::Monospace)
+                                .size(11.0)
+                                .color(p.text_secondary),
+                        );
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        let snr_str = comm_stats
+                            .snr_histogram
+                            .iter()
+                            .map(|(k, v)| format!("{}: {}", k, v))
+                            .collect::<Vec<_>>()
+                            .join(" | ");
+                        ui.label(
+                            RichText::new(format!("SNR Dist: {}", snr_str))
+                                .family(egui::FontFamily::Monospace)
+                                .size(11.0)
+                                .color(p.text_secondary),
+                        );
+                    });
+                });
+
+                ui.add_space(8.0);
+
+                // 2.4 Application-Level RTT & Ping Testing
+                let rtt = RttStats::compute(&comm.ping_samples);
+                card(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    section_header(
+                        ui,
+                        "",
+                        "Application-Level RTT & Ping Testing",
+                        Some("Includes serial and device processing overhead — not pure radio propagation latency"),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Pings").size(12.0).color(p.text_secondary));
+                        ui.add(egui::DragValue::new(&mut comm.ping_count).range(1..=20));
+                        ui.label(
+                            RichText::new("Timeout (ms)")
+                                .size(12.0)
+                                .color(p.text_secondary),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut comm.ping_timeout_ms)
+                                .speed(100.0)
+                                .range(200..=10_000),
+                        );
+                        if primary_button(ui, "Run Ping Test").clicked() {
+                            comm.trigger_run_ping = true;
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    let fmt_ms = |v: Option<f64>| -> String {
+                        v.map(|x| format!("{:.1} ms", x))
+                            .unwrap_or_else(|| "—".to_string())
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        Self::metric_chip(ui, "Sent", &format!("{}", rtt.sent), p.text_primary);
+                        Self::metric_chip(ui, "OK", &format!("{}", rtt.received), p.accent_green);
+                        Self::metric_chip(ui, "Timeouts", &format!("{}", rtt.timed_out), p.warn);
+                        Self::metric_chip(ui, "Failed", &format!("{}", rtt.failed), p.err);
+                        Self::metric_chip(ui, "Min", &fmt_ms(rtt.min_ms), p.text_primary);
+                        Self::metric_chip(ui, "Avg", &fmt_ms(rtt.avg_ms), p.accent_blue);
+                        Self::metric_chip(ui, "Max", &fmt_ms(rtt.max_ms), p.text_primary);
+                        Self::metric_chip(ui, "StdDev", &fmt_ms(rtt.std_dev_ms), p.text_secondary);
+                        Self::metric_chip(ui, "P50", &fmt_ms(rtt.p50_ms), p.text_secondary);
+                        Self::metric_chip(ui, "P95", &fmt_ms(rtt.p95_ms), p.text_secondary);
+                    });
+                });
+            });
     }
 }

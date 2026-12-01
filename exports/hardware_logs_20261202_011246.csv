@@ -1,0 +1,27 @@
+timestamp,direction,safety,source,text
+2026-12-01T20:10:28.456545938+00:00,SYS,System,Hardware,"Connected to /dev/ttyUSB0 (9600 8N1)"
+2026-12-01T20:10:28.456566231+00:00,TX,Allowed (Info),Hardware,"AT"
+2026-12-01T20:10:28.623923578+00:00,RX,System,Hardware,"+AT: OK"
+2026-12-01T20:10:28.623934054+00:00,TX,Allowed (Info),Hardware,"AT+VER"
+2026-12-01T20:10:28.802312432+00:00,RX,System,Hardware,"+VER: 4.0.11"
+2026-12-01T20:10:28.802327691+00:00,TX,Allowed (Info),Hardware,"AT+ID"
+2026-12-01T20:10:29.072663855+00:00,RX,System,Hardware,"+ID: DevAddr, 73:80:2E:B8
++ID: DevEui, 2C:F7:F1:20:73:80:2E:B8
++ID: AppEui, 52:69:73:69:6E:67:48:46"
+2026-12-01T20:10:29.072670167+00:00,TX,Allowed (Query),Hardware,"AT+MODE"
+2026-12-01T20:10:29.252166457+00:00,RX,System,Hardware,"+MODE: LWABP"
+2026-12-01T20:10:29.252179058+00:00,TX,Allowed (Query),Hardware,"AT+DR"
+2026-12-01T20:10:29.456577249+00:00,RX,System,Hardware,"+DR: DR0
++DR: EU868 DR0  SF12 BW125K"
+2026-12-01T20:10:29.456584558+00:00,TX,Allowed (Query),Hardware,"AT+TEST=?"
+2026-12-01T20:10:29.641027709+00:00,RX,System,Hardware,"+AT: ERROR(-12)"
+2026-12-01T20:10:29.641035248+00:00,SYS,System,Hardware,"Detected profile: Wio-E5 Restricted AT (raw_lora=false, lorawan_at=true)"
+2026-12-01T20:10:29.641040361+00:00,SYS,System,Hardware,"RF gate blocked: 50-ohm antenna is not verified; select a supported regional band (EU868, US915, AS923, or AU915)"
+2026-12-01T20:10:33.853478024+00:00,SYS,System,Hardware,"RF gate blocked: 50-ohm antenna is not verified"
+2026-12-01T20:10:35.814858428+00:00,SYS,System,Hardware,"RF gate armed: antenna verified and band matches the device"
+2026-12-01T20:10:54.332693172+00:00,TX,Guarded (RF TX),Hardware,"AT+MSGHEX=""434D443A50494E47"""
+2026-12-01T20:10:54.552535768+00:00,RX,System,Hardware,"+MSGHEX: Start"
+2026-12-01T20:10:58.413851404+00:00,RX,System,Hardware,"+MSGHEX: Done"
+2026-12-01T20:11:14.945569751+00:00,TX,Guarded (RF TX),Hardware,"AT+MSGHEX=""6869"""
+2026-12-01T20:11:15.153036474+00:00,RX,System,Hardware,"+MSGHEX: Start"
+2026-12-01T20:11:19.014639677+00:00,RX,System,Hardware,"+MSGHEX: Done"

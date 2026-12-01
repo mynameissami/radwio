@@ -44,6 +44,8 @@ pub enum Provenance {
     Simulation,
     Hardware,
     ImportedMeasurement,
+    /// Derived from other data (e.g. HIL deltas); never a direct measurement.
+    Inferred,
 }
 
 pub fn provenance_badge(ui: &mut Ui, prov: Provenance) {
@@ -54,6 +56,7 @@ pub fn provenance_badge(ui: &mut Ui, prov: Provenance) {
         Provenance::ImportedMeasurement => {
             ("Imported Measurement", Color32::from_rgb(179, 136, 255))
         }
+        Provenance::Inferred => ("Inferred", p.warn),
     };
     Frame::new()
         .fill(Color32::TRANSPARENT)

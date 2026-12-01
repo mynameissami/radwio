@@ -51,17 +51,43 @@ mod tests {
 
         // Packet persistence & reload
         let cfg = RadioConfiguration::default();
-        let mut p1 = Packet::new(NodeId(2), NodeId(1), 1, "DATA:temp=24.1", &cfg, 100);
+        let mut p1 = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            1,
+            "DATA:temp=24.1",
+            &cfg,
+            100,
+            DataSource::Simulation,
+        );
         p1.status = PacketStatus::Delivered;
         p1.completed_at_ms = Some(140);
         p1.rssi_dbm = Some(-88.0);
         p1.snr_db = Some(7.5);
-        repo.save_packets(&exp.id, &[p1.clone()])
+
+        let mut p2 = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            2,
+            "DATA:temp=25.0",
+            &cfg,
+            200,
+            DataSource::Hardware,
+        );
+        p2.status = PacketStatus::Delivered;
+        p2.completed_at_ms = Some(260);
+        p2.rssi_dbm = Some(-101.0);
+        p2.snr_db = Some(3.5);
+
+        repo.save_packets(&exp.id, &[p1.clone(), p2.clone()])
             .expect("Failed to save packets");
 
         let loaded_packets = repo.load_packets(&exp.id).expect("Failed to load packets");
-        assert_eq!(loaded_packets.len(), 1);
+        assert_eq!(loaded_packets.len(), 2);
         assert_eq!(loaded_packets[0].payload_preview, "DATA:temp=24.1");
+        // Provenance must survive the database round-trip and stay separated.
+        assert_eq!(loaded_packets[0].source, DataSource::Simulation);
+        assert_eq!(loaded_packets[1].source, DataSource::Hardware);
 
         // Update experiment notes
         repo.update_experiment_notes(&exp.id, "Lab bench verified @ AS923")

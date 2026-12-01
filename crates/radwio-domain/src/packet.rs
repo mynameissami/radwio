@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+use crate::experiment::DataSource;
 use crate::node::NodeId;
 use crate::radio::{RadioConfiguration, SpreadingFactor};
 
@@ -58,6 +59,7 @@ pub struct Packet {
     pub completed_at_ms: Option<u64>,
     pub rssi_dbm: Option<f32>,
     pub snr_db: Option<f32>,
+    pub source: DataSource,
     #[serde(default)]
     pub retry_attempt: u8,
     #[serde(default)]
@@ -78,6 +80,7 @@ impl Packet {
         payload_text: impl Into<String>,
         radio_config: &RadioConfiguration,
         created_at_ms: u64,
+        source: DataSource,
     ) -> Self {
         let text = payload_text.into();
         let bytes = text.as_bytes().to_vec();
@@ -101,6 +104,7 @@ impl Packet {
             completed_at_ms: None,
             rssi_dbm: None,
             snr_db: None,
+            source,
             retry_attempt: 0,
             is_duplicate: false,
             ack_received: false,

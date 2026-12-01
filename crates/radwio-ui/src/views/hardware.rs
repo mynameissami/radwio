@@ -6,8 +6,9 @@ use crate::widgets::{card, primary_button, secondary_button, section_header, sta
 use egui::{Color32, CursorIcon, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use radwio_domain::wire::WireFrame;
 use radwio_hardware::{
-    classify_wio_e5_command, CommandSafety, HardwareConnectionState, HardwareLogEntry,
-    SerialPortInfo, WioE5DeviceInfo,
+    classify_wio_e5_command, detect_device_capabilities, detect_wio_nodes, CommandSafety,
+    DeviceProfile, HardwareConnectionState, HardwareLogEntry, HardwareSessionLog, SerialPortInfo,
+    WioE5DeviceInfo,
 };
 
 pub const REGIONAL_BANDS: &[&str] = &[
@@ -32,7 +33,9 @@ impl HardwareView {
         baud_rate: &mut u32,
         discovered_ports: &[SerialPortInfo],
         device_info: &WioE5DeviceInfo,
+        device_profile: &mut DeviceProfile,
         logs: &[HardwareLogEntry],
+        session: &HardwareSessionLog,
         command_input: &mut String,
         pending_confirmation: &mut Option<String>,
         regional_band: &mut String,
@@ -42,6 +45,15 @@ impl HardwareView {
         on_refresh_ports: &mut bool,
         on_send_command: &mut Option<(String, bool)>,
         on_clear_logs: &mut bool,
+        secondary_connected: bool,
+        secondary_port_name: &mut String,
+        secondary_device_info: &WioE5DeviceInfo,
+        secondary_logs: &[HardwareLogEntry],
+        secondary_session: &HardwareSessionLog,
+        secondary_error: Option<&str>,
+        active_hw_target: &mut usize,
+        on_secondary_connect_toggle: &mut bool,
+        on_secondary_send_command: &mut Option<(String, bool)>,
     ) {
         let connection_state = device_info.connection_state;
         let p = Theme::p();
@@ -70,6 +82,108 @@ impl HardwareView {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    let detected_nodes = detect_wio_nodes(discovered_ports);
+                    if detected_nodes.len() >= 2 {
+                        card(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            section_header(
+                                ui,
+                                "",
+                                "Detected Wio-E5 Communication Nodes",
+                                Some("Two or more Wio-E5 serial devices detected — ready for dual-node communication"),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                status_pill(
+                                    ui,
+                                    &format!("{} Wio-E5 Nodes Available", detected_nodes.len()),
+                                    Status::Ok,
+                                );
+                                if !(is_connected && secondary_connected)
+                                    && primary_button(ui, "Connect Both Nodes").clicked()
+                                {
+                                    if port_name.is_empty() {
+                                        *port_name = detected_nodes[0].port_path.clone();
+                                    }
+                                    if secondary_port_name.is_empty() {
+                                        *secondary_port_name = detected_nodes[1].port_path.clone();
+                                    }
+                                    if !is_connected {
+                                        *on_connect_toggle = true;
+                                    }
+                                    if !secondary_connected {
+                                        *on_secondary_connect_toggle = true;
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                            for (idx, node) in detected_nodes.iter().enumerate().take(2) {
+                                let node_connected = if idx == 0 {
+                                    is_connected
+                                } else {
+                                    secondary_connected
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(&node.label)
+                                            .size(12.5)
+                                            .strong()
+                                            .color(p.text_primary),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{} — {}", node.port_path, node.description))
+                                            .family(egui::FontFamily::Monospace)
+                                            .size(11.5)
+                                            .color(p.text_secondary),
+                                    );
+                                    if node_connected {
+                                        let node_info = if idx == 0 {
+                                            device_info
+                                        } else {
+                                            secondary_device_info
+                                        };
+                                        status_pill(ui, "Connected", Status::Ok);
+                                        if let Some(ref fw) = node_info.firmware {
+                                            status_pill(ui, &format!("FW {}", fw), Status::Neutral);
+                                        }
+                                        if node_info.capabilities.supports_raw_lora_test {
+                                            status_pill(ui, "Raw LoRa", Status::Accent);
+                                        } else {
+                                            status_pill(ui, "LoRaWAN AT", Status::Warn);
+                                        }
+                                    } else {
+                                        status_pill(ui, "Available", Status::Accent);
+                                    }
+                                    if idx == 0 {
+                                        if node_connected {
+                                            if secondary_button(ui, "Disconnect Node 1").clicked() {
+                                                *on_connect_toggle = true;
+                                            }
+                                        } else if secondary_button(ui, "Connect Node 1").clicked() {
+                                            *port_name = node.port_path.clone();
+                                            *on_connect_toggle = true;
+                                        }
+                                    } else if node_connected {
+                                        if secondary_button(ui, "Disconnect Node 2").clicked() {
+                                            *on_secondary_connect_toggle = true;
+                                        }
+                                    } else if secondary_button(ui, "Connect Node 2").clicked() {
+                                        *secondary_port_name = node.port_path.clone();
+                                        *on_secondary_connect_toggle = true;
+                                    }
+                                });
+                            }
+                            if let Some(err2) = secondary_error {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("Node-2 Error: {}", err2))
+                                        .size(11.5)
+                                        .color(p.err),
+                                );
+                            }
+                        });
+                        ui.add_space(8.0);
+                    }
+
                     // 1. Serial Port Config & Discovery
                     card(ui, |ui| {
                         section_header(
@@ -126,6 +240,20 @@ impl HardwareView {
                                 .show_ui(ui, |ui| {
                                     for &b in &[9600_u32, 19200, 38400, 57600, 115200] {
                                         ui.selectable_value(baud_rate, b, format!("{}", b));
+                                    }
+                                });
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Profile").size(13.0).color(p.text_secondary));
+                            egui::ComboBox::from_id_salt("hw_profile_cb")
+                                .selected_text(device_profile.label())
+                                .show_ui(ui, |ui| {
+                                    for &prof in DeviceProfile::all() {
+                                        if ui
+                                            .selectable_value(device_profile, prof, prof.label())
+                                            .changed()
+                                        {
+                                            *baud_rate = prof.default_baud_rate();
+                                        }
                                     }
                                 });
                             ui.add_space(8.0);
@@ -239,7 +367,62 @@ impl HardwareView {
                             Some("Categories 1–2 allowed immediately · Categories 3–4 require confirmation · Category 5 blocked"),
                         );
 
+                        let effective_caps =
+                            detect_device_capabilities(*device_profile, device_info, None);
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Capabilities:")
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            );
+                            if effective_caps.supports_firmware_query {
+                                status_pill(ui, "FW Query", Status::Ok);
+                            }
+                            if effective_caps.supports_lorawan_at {
+                                status_pill(ui, "LoRaWAN AT", Status::Ok);
+                            }
+                            if effective_caps.supports_raw_lora_test {
+                                status_pill(ui, "Raw LoRa (AT+TEST)", Status::Accent);
+                            } else {
+                                status_pill(ui, "Restricted AT (Raw LoRa Hidden)", Status::Warn);
+                            }
+                        });
+
+                        ui.add_space(6.0);
+
                         // Safe Read-only quick buttons (Category 1-2)
+                        let target_is_secondary = *active_hw_target == 1;
+                        let target_connected = if target_is_secondary {
+                            secondary_connected
+                        } else {
+                            connection_state.is_healthy()
+                        };
+                        let active_logs = if target_is_secondary {
+                            secondary_logs
+                        } else {
+                            logs
+                        };
+                        let active_session = if target_is_secondary {
+                            secondary_session
+                        } else {
+                            session
+                        };
+                        let _ = secondary_device_info;
+
+                        if discovered_ports.len() >= 2 || secondary_connected {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    RichText::new("Target Node:")
+                                        .size(12.0)
+                                        .color(p.text_secondary),
+                                );
+                                ui.selectable_value(active_hw_target, 0, "Wio-Node-1");
+                                ui.selectable_value(active_hw_target, 1, "Wio-Node-2");
+                            });
+                            ui.add_space(4.0);
+                        }
+
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new("Safe Queries (Read-Only):")
@@ -247,19 +430,25 @@ impl HardwareView {
                                     .color(p.text_secondary),
                             );
                             for cmd in ["AT", "AT+VER", "AT+ID", "AT+MODE=?", "AT+DR=?", "AT+CH=?"] {
-                                let resp = ui.add_enabled(connection_state.is_healthy(), egui::Button::new(cmd));
+                                let resp = ui.add_enabled(target_connected, egui::Button::new(cmd));
                                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                                    *on_send_command = Some((cmd.to_string(), false));
+                                    if target_is_secondary {
+                                        *on_secondary_send_command = Some((cmd.to_string(), false));
+                                    } else {
+                                        *on_send_command = Some((cmd.to_string(), false));
+                                    }
                                 }
                             }
-                            ui.add_space(8.0);
-                            if secondary_button(ui, "Stage WireFrame TX")
-                                .on_hover_text("Stages an AT+TEST=TXLRPKT WireFrame hex command (requires confirmation)")
-                                .clicked()
-                            {
-                                let wf = WireFrame::new(2, 1, 1, b"PING".to_vec());
-                                if let Ok(hex) = wf.to_hex() {
-                                    *command_input = format!("AT+TEST=TXLRPKT,\"{}\"", hex);
+                            if effective_caps.supports_raw_lora_test {
+                                ui.add_space(8.0);
+                                if secondary_button(ui, "Stage WireFrame TX")
+                                    .on_hover_text("Stages an AT+TEST=TXLRPKT WireFrame hex command (requires confirmation)")
+                                    .clicked()
+                                {
+                                    let wf = WireFrame::new(2, 1, 1, b"PING".to_vec());
+                                    if let Ok(hex) = wf.to_hex() {
+                                        *command_input = format!("AT+TEST=TXLRPKT,\"{}\"", hex);
+                                    }
                                 }
                             }
                         });
@@ -274,6 +463,8 @@ impl HardwareView {
                                     .desired_width(240.0),
                             );
 
+                            let raw_lora_blocked = !effective_caps.supports_raw_lora_test
+                                && command_input.trim().to_ascii_uppercase().starts_with("AT+TEST");
                             let (safety, _desc) = classify_wio_e5_command(command_input);
                             let st = match safety {
                                 CommandSafety::ReadOnlyInfo | CommandSafety::ReadOnlyConfig => {
@@ -284,12 +475,16 @@ impl HardwareView {
                                 }
                                 CommandSafety::Dangerous => Status::Err,
                             };
-                            if !command_input.trim().is_empty() {
+                            if raw_lora_blocked {
+                                status_pill(ui, "Unsupported on Restricted AT", Status::Err);
+                            } else if !command_input.trim().is_empty() {
                                 status_pill(ui, safety.label(), st);
                             }
 
-                            let send_enabled =
-                                is_connected && !command_input.trim().is_empty() && !safety.is_prohibited();
+                            let send_enabled = target_connected
+                                && !command_input.trim().is_empty()
+                                && !safety.is_prohibited()
+                                && !raw_lora_blocked;
                             if ui
                                 .add_enabled(send_enabled, egui::Button::new("Send Command"))
                                 .on_hover_cursor(CursorIcon::PointingHand)
@@ -298,6 +493,8 @@ impl HardwareView {
                                 let cmd_str = command_input.trim().to_string();
                                 if safety.requires_confirmation() {
                                     *pending_confirmation = Some(cmd_str);
+                                } else if target_is_secondary {
+                                    *on_secondary_send_command = Some((cmd_str, false));
                                 } else {
                                     *on_send_command = Some((cmd_str, false));
                                 }
@@ -306,7 +503,7 @@ impl HardwareView {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    ui.add_enabled_ui(!logs.is_empty(), |ui| {
+                                    ui.add_enabled_ui(!active_logs.is_empty(), |ui| {
                                         if secondary_button(ui, "Clear Log").clicked() {
                                             *on_clear_logs = true;
                                         }
@@ -369,7 +566,11 @@ impl HardwareView {
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                *on_send_command = Some((pending_cmd, true));
+                                                if target_is_secondary {
+                                                    *on_secondary_send_command = Some((pending_cmd, true));
+                                                } else {
+                                                    *on_send_command = Some((pending_cmd, true));
+                                                }
                                                 *pending_confirmation = None;
                                             }
                                             if ui
@@ -386,6 +587,42 @@ impl HardwareView {
 
                         ui.add_space(8.0);
 
+                        // Durable validation session summary. The worker archives the
+                        // full session as JSON when the port disconnects or fails.
+                        if !active_session.entries.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                let short_id = if active_session.session_id.is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    active_session.session_id.chars().take(8).collect::<String>()
+                                };
+                                status_pill(
+                                    ui,
+                                    &format!("Validation session {}", short_id),
+                                    Status::Neutral,
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} entries · {} errors · {} timeouts · {} RX frames",
+                                        active_session.entries.len(),
+                                        active_session.error_count,
+                                        active_session.timeout_count,
+                                        active_session.rx_frame_count
+                                    ))
+                                    .size(11.5)
+                                    .color(p.text_secondary),
+                                );
+                            });
+                            ui.label(
+                                RichText::new(
+                                    "Session JSON is archived automatically on disconnect or transport failure (hardware_sessions/).",
+                                )
+                                .size(11.0)
+                                .color(p.text_secondary),
+                            );
+                            ui.add_space(4.0);
+                        }
+
                         // Real serial monitor output
                         Frame::new()
                             .fill(p.bg_base)
@@ -395,7 +632,7 @@ impl HardwareView {
                             .show(ui, |ui| {
                                 ui.set_min_height(150.0);
                                 ui.set_width(ui.available_width());
-                                if logs.is_empty() {
+                                if active_logs.is_empty() {
                                     ui.label(
                                         RichText::new(
                                             ">> No serial traffic yet.\n>> Select a detected port and click Connect Hardware to communicate with a physical Wio-E5 board.",
@@ -409,7 +646,7 @@ impl HardwareView {
                                         .max_height(180.0)
                                         .stick_to_bottom(true)
                                         .show(ui, |ui| {
-                                            for entry in logs {
+                                            for entry in active_logs {
                                                 let col = match entry.direction.as_str() {
                                                     "TX" => p.accent,
                                                     "RX" => p.accent_green,

@@ -128,6 +128,26 @@ impl RegionalBand {
             RegionalBand::AU915 => 915_200_000,
         }
     }
+
+    /// Resolve a human-readable band label (as shown in the hardware UI) to a
+    /// supported regulatory profile.
+    ///
+    /// Returns `None` for "Unspecified", "Custom", or unsupported bands so the
+    /// RF gate can refuse to arm rather than guessing a frequency plan.
+    pub fn from_label(label: &str) -> Option<Self> {
+        let upper = label.trim().to_ascii_uppercase();
+        if upper.contains("EU868") {
+            Some(RegionalBand::EU868)
+        } else if upper.contains("US915") {
+            Some(RegionalBand::US915)
+        } else if upper.contains("AS923") {
+            Some(RegionalBand::AS923)
+        } else if upper.contains("AU915") {
+            Some(RegionalBand::AU915)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -231,5 +251,30 @@ mod tests {
             toa_sf12 > toa_sf7 * 10.0,
             "SF12 TOA should be roughly 2^5 = 32x longer than SF7"
         );
+    }
+
+    #[test]
+    fn regional_band_label_parsing_is_explicit() {
+        assert_eq!(
+            RegionalBand::from_label("EU868 (863–870 MHz)"),
+            Some(RegionalBand::EU868)
+        );
+        assert_eq!(
+            RegionalBand::from_label("US915 (902–928 MHz)"),
+            Some(RegionalBand::US915)
+        );
+        assert_eq!(
+            RegionalBand::from_label("AS923 (920–923 MHz)"),
+            Some(RegionalBand::AS923)
+        );
+        assert_eq!(
+            RegionalBand::from_label("AU915 (915–928 MHz)"),
+            Some(RegionalBand::AU915)
+        );
+        assert_eq!(
+            RegionalBand::from_label("Unspecified — Check Local Allocation"),
+            None
+        );
+        assert_eq!(RegionalBand::from_label("Custom (Verified Locally)"), None);
     }
 }

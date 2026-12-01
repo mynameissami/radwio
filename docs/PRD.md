@@ -24,7 +24,7 @@ It provides a unified, highly responsive environment for:
 ## 2. Core Principles
 
 1. **Working Software First:** Every development phase delivers a testable, functional release.
-2. **Simulation vs. Physical Separation:** Simulated metrics are never misrepresented as physical measurements; every event retains explicit provenance (`Simulation`, `Hardware`, `ImportedMeasurement`).
+2. **Simulation vs. Physical Separation:** Simulated metrics are never misrepresented as physical measurements; provenance must distinguish `Measured`, `Simulated`, and `Inferred`. The current implementation has `Simulation`, `Hardware`, and `ImportedMeasurement` but lacks `Inferred` and packet-level provenance; this gap is tracked in `docs/research-suite/PHASE0_FEATURE_GAP_ANALYSIS.md`.
 3. **Hardware Safety:** No destructive commands, flashing, or unauthorized RF transmissions.
 4. **Reproducible Experiments:** Identical random seed and topology produces identical packet trajectories.
 5. **Decoupled Architecture:** Domain models, simulation engine, storage, and UI are independently testable without UI dependencies.
@@ -38,7 +38,7 @@ It provides a unified, highly responsive environment for:
 - Left Navigation: Direct access to Dashboard, Topology, Simulator, Packet Analyzer, Hardware, Experiments, Power Analysis, Reports, and Settings.
 - Central Workspace: Contextual workspace switching.
 - Right Inspector: Deep property inspection for selected nodes and packets.
-- Bottom Panel: Resizable live packet stream and discrete-event log tabs.
+- Bottom Panel: Live packet stream, discrete-event log, and diagnostics tabs are wired into `RadwioApp` as a resizable bottom panel and follow the active simulation/hardware mode.
 
 ### FR-02: Operating Modes
 - Pure Software Simulation mode active with independent data model.

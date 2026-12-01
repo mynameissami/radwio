@@ -2,7 +2,7 @@ use crate::icons::Icons;
 use crate::theme::Theme;
 use egui::{CursorIcon, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use radwio_domain::prelude::*;
-use radwio_hardware::WioE5DeviceInfo;
+use radwio_hardware::{SerialPortInfo, WioE5DeviceInfo};
 use std::collections::HashMap;
 
 pub struct TopologyCanvasWidget;
@@ -16,7 +16,10 @@ impl TopologyCanvasWidget {
         virtual_time_ms: u64,
         is_simulation_mode: bool,
         hardware_connected: bool,
+        secondary_hardware_connected: bool,
         device_info: &WioE5DeviceInfo,
+        secondary_device_info: &WioE5DeviceInfo,
+        discovered_ports: &[SerialPortInfo],
         on_expand: &mut bool,
     ) {
         let p = Theme::p();
@@ -45,7 +48,11 @@ impl TopologyCanvasWidget {
                         } else {
                             (p.accent, "Active TX")
                         }
-                    } else if hardware_connected {
+                    } else if hardware_connected && secondary_hardware_connected {
+                        (p.ok, "Dual Nodes (2 Connected)")
+                    } else if discovered_ports.len() >= 2 {
+                        (p.accent, "2 Nodes Detected")
+                    } else if hardware_connected || secondary_hardware_connected {
                         (p.ok, "Single Device")
                     } else {
                         (p.text_disabled, "Offline")
@@ -106,6 +113,178 @@ impl TopologyCanvasWidget {
                 }
 
                 if !is_simulation_mode {
+                    let dual_mode = discovered_ports.len() >= 2
+                        || (hardware_connected && secondary_hardware_connected)
+                        || secondary_hardware_connected;
+                    if dual_mode {
+                        let left_pos = Pos2::new(center.x - 74.0, center.y - 6.0);
+                        let right_pos = Pos2::new(center.x + 74.0, center.y - 6.0);
+                        let link_col = if hardware_connected && secondary_hardware_connected {
+                            p.ok
+                        } else {
+                            p.border_bright
+                        };
+                        painter.line_segment([left_pos, right_pos], Stroke::new(1.6, link_col));
+
+                        let port1 = device_info
+                            .port
+                            .as_deref()
+                            .or_else(|| discovered_ports.first().map(|s| s.path.as_str()))
+                            .unwrap_or("Wio-Node-1");
+                        let port2 = secondary_device_info
+                            .port
+                            .as_deref()
+                            .or_else(|| discovered_ports.get(1).map(|s| s.path.as_str()))
+                            .unwrap_or("Wio-Node-2");
+
+                        let draw_hw_node =
+                            |pos: Pos2,
+                             connected: bool,
+                             port_label: &str,
+                             info: &WioE5DeviceInfo,
+                             node_title: &str| {
+                                let node_col = if connected {
+                                    p.text_primary
+                                } else {
+                                    p.text_secondary
+                                };
+                                let ring_col = if connected { p.ok } else { p.border_bright };
+                                painter.circle_stroke(pos, 22.0, Stroke::new(1.8, ring_col));
+                                painter.circle_filled(pos, 19.0, p.bg_raised);
+                                Icons::draw_antenna(&painter, pos, 17.0, node_col);
+                                painter.text(
+                                    Pos2::new(pos.x, pos.y + 27.0),
+                                    egui::Align2::CENTER_TOP,
+                                    node_title,
+                                    FontId::proportional(10.5),
+                                    p.text_primary,
+                                );
+                                painter.text(
+                                    Pos2::new(pos.x, pos.y + 40.0),
+                                    egui::Align2::CENTER_TOP,
+                                    port_label,
+                                    FontId::monospace(9.5),
+                                    p.text_secondary,
+                                );
+                                let sub = if let Some(ref addr) = info.dev_addr {
+                                    format!("DevAddr: {}", addr)
+                                } else if connected {
+                                    "Connected".to_string()
+                                } else {
+                                    "Available".to_string()
+                                };
+                                painter.text(
+                                    Pos2::new(pos.x, pos.y + 52.0),
+                                    egui::Align2::CENTER_TOP,
+                                    sub,
+                                    FontId::proportional(9.0),
+                                    if connected { p.ok } else { p.text_disabled },
+                                );
+                            };
+
+                        draw_hw_node(
+                            left_pos,
+                            hardware_connected,
+                            port1,
+                            device_info,
+                            "Wio-Node-1",
+                        );
+                        draw_hw_node(
+                            right_pos,
+                            secondary_hardware_connected,
+                            port2,
+                            secondary_device_info,
+                            "Wio-Node-2",
+                        );
+                        return;
+                    }
+
+                    let dual_mode = discovered_ports.len() >= 2
+                        || (hardware_connected && secondary_hardware_connected)
+                        || secondary_hardware_connected;
+                    if dual_mode {
+                        let left_pos = Pos2::new(center.x - 74.0, center.y - 6.0);
+                        let right_pos = Pos2::new(center.x + 74.0, center.y - 6.0);
+                        let link_col = if hardware_connected && secondary_hardware_connected {
+                            p.ok
+                        } else {
+                            p.border_bright
+                        };
+                        painter.line_segment([left_pos, right_pos], Stroke::new(1.6, link_col));
+
+                        let port1 = device_info
+                            .port
+                            .as_deref()
+                            .or_else(|| discovered_ports.first().map(|s| s.path.as_str()))
+                            .unwrap_or("Wio-Node-1");
+                        let port2 = secondary_device_info
+                            .port
+                            .as_deref()
+                            .or_else(|| discovered_ports.get(1).map(|s| s.path.as_str()))
+                            .unwrap_or("Wio-Node-2");
+
+                        let draw_hw_node =
+                            |pos: Pos2,
+                             connected: bool,
+                             port_label: &str,
+                             info: &WioE5DeviceInfo,
+                             node_title: &str| {
+                                let node_col = if connected {
+                                    p.text_primary
+                                } else {
+                                    p.text_secondary
+                                };
+                                let ring_col = if connected { p.ok } else { p.border_bright };
+                                painter.circle_stroke(pos, 22.0, Stroke::new(1.8, ring_col));
+                                painter.circle_filled(pos, 19.0, p.bg_raised);
+                                Icons::draw_antenna(&painter, pos, 17.0, node_col);
+                                painter.text(
+                                    Pos2::new(pos.x, pos.y + 27.0),
+                                    egui::Align2::CENTER_TOP,
+                                    node_title,
+                                    FontId::proportional(10.5),
+                                    p.text_primary,
+                                );
+                                painter.text(
+                                    Pos2::new(pos.x, pos.y + 40.0),
+                                    egui::Align2::CENTER_TOP,
+                                    port_label,
+                                    FontId::monospace(9.5),
+                                    p.text_secondary,
+                                );
+                                let sub = if let Some(ref addr) = info.dev_addr {
+                                    format!("DevAddr: {}", addr)
+                                } else if connected {
+                                    "Connected".to_string()
+                                } else {
+                                    "Available".to_string()
+                                };
+                                painter.text(
+                                    Pos2::new(pos.x, pos.y + 52.0),
+                                    egui::Align2::CENTER_TOP,
+                                    sub,
+                                    FontId::proportional(9.0),
+                                    if connected { p.ok } else { p.text_disabled },
+                                );
+                            };
+
+                        draw_hw_node(
+                            left_pos,
+                            hardware_connected,
+                            port1,
+                            device_info,
+                            "Wio-Node-1",
+                        );
+                        draw_hw_node(
+                            right_pos,
+                            secondary_hardware_connected,
+                            port2,
+                            secondary_device_info,
+                            "Wio-Node-2",
+                        );
+                        return;
+                    }
+
                     let node_col = if hardware_connected {
                         p.text_primary
                     } else {
