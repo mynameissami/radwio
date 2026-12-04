@@ -11,11 +11,12 @@ impl Card {
         accent: Option<Color32>,
         content: impl FnOnce(&mut Ui) -> R,
     ) -> egui::InnerResponse<R> {
+        let p = Theme::p();
         // Flat card: left accent bar + flat fill, no rounded corners
-        let left_bar_color = accent.unwrap_or(Theme::BORDER_COLOR);
+        let left_bar_color = accent.unwrap_or(p.border);
         egui::Frame::new()
-            .fill(Theme::BG_CARD)
-            .stroke(Stroke::new(1.0, Theme::BORDER_COLOR))
+            .fill(p.bg_card)
+            .stroke(Stroke::new(1.0, p.border))
             .corner_radius(0)
             .inner_margin(egui::Margin {
                 left: 10,
@@ -36,7 +37,7 @@ impl Card {
                     if !icon.is_empty() {
                         ui.label(RichText::new(icon).size(13.0));
                     }
-                    let header_color = accent.unwrap_or(Theme::TEXT_PRIMARY);
+                    let header_color = accent.unwrap_or(p.text_primary);
                     ui.label(RichText::new(title).size(12.5).strong().color(header_color));
                 });
                 ui.add_space(4.0);

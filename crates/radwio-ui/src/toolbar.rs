@@ -56,27 +56,7 @@ impl TopToolbar {
                 *is_simulation_mode = false;
             });
 
-            ui.add_space(12.0);
-
-            // Panel visibility toggles (left sidebar & right inspector)
-            Self::panel_toggle_btn(
-                ui,
-                "sidebar",
-                *show_left_panel,
-                "Toggle Left Navigation Panel",
-                || *show_left_panel = !*show_left_panel,
-            );
-            ui.add_space(4.0);
-            Self::panel_toggle_btn(
-                ui,
-                "panel_right",
-                *show_right_panel,
-                "Toggle Right Inspector Panel",
-                || *show_right_panel = !*show_right_panel,
-            );
-
-            // 3. Right side: never nest `with_layout` inside `Frame` inside `right_to_left`
-            // (nested `with_layout` expands `Frame` across the entire remaining toolbar width).
+            // 3. Right side: panel toggles, clock, and status pill placed on top right
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (status_text, dot_col) = if *is_simulation_mode {
                     if *playback == PlaybackState::Running {
@@ -90,7 +70,7 @@ impl TopToolbar {
                     ("Hardware Offline", p.text_secondary)
                 };
 
-                // Rightmost pill (added first in RTL; inner widgets added right-to-left => [dot] label)
+                // Rightmost pill (added first in RTL)
                 egui::Frame::new()
                     .fill(p.bg_raised)
                     .stroke(Stroke::new(1.0, p.border))
@@ -109,7 +89,7 @@ impl TopToolbar {
 
                 ui.add_space(8.0);
 
-                // Clock pill (second in RTL; inner widgets right-to-left => [clock] LOCAL HH:MM:SS)
+                // Clock pill
                 egui::Frame::new()
                     .fill(p.bg_raised)
                     .stroke(Stroke::new(1.0, p.border))
@@ -132,6 +112,25 @@ impl TopToolbar {
                             0,
                         );
                     });
+
+                ui.add_space(12.0);
+
+                // Panel visibility toggles placed on top-right (right inspector & left sidebar)
+                Self::panel_toggle_btn(
+                    ui,
+                    "panel_right",
+                    *show_right_panel,
+                    "Toggle Right Inspector Panel",
+                    || *show_right_panel = !*show_right_panel,
+                );
+                ui.add_space(4.0);
+                Self::panel_toggle_btn(
+                    ui,
+                    "sidebar",
+                    *show_left_panel,
+                    "Toggle Left Navigation Panel",
+                    || *show_left_panel = !*show_left_panel,
+                );
             });
         });
     }

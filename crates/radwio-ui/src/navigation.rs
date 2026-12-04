@@ -125,6 +125,12 @@ impl NavigationSidebar {
     fn render_nav_item(ui: &mut Ui, section: &NavigationSection, current: &mut NavigationSection) {
         let p = Theme::p();
         let is_selected = *current == *section;
+        let is_light = crate::theme::Theme::mode() == crate::theme::ThemeMode::Light;
+        let selected_accent = if is_light {
+            p.accent_blue
+        } else {
+            p.text_primary
+        };
 
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
@@ -135,7 +141,7 @@ impl NavigationSidebar {
                 p.bg_selected,
                 Stroke::new(1.0, p.border_bright),
                 p.text_primary,
-                p.text_primary,
+                selected_accent,
             )
         } else if resp.is_pointer_button_down_on() {
             (
@@ -149,7 +155,7 @@ impl NavigationSidebar {
                 p.bg_hover,
                 Stroke::new(1.0, p.border),
                 p.text_primary,
-                p.text_primary,
+                selected_accent,
             )
         } else {
             (
@@ -168,12 +174,12 @@ impl NavigationSidebar {
             painter.rect_stroke(rect, 7.0, border, egui::StrokeKind::Outside);
         }
         if is_selected {
-            // Crisp monochrome left accent bar
+            // Crisp monochrome left bar in Dark Mode; vivid cobalt bar in Light Mode
             let bar = Rect::from_min_max(
                 Pos2::new(rect.left() + 1.0, rect.top() + 6.0),
                 Pos2::new(rect.left() + 3.5, rect.bottom() - 6.0),
             );
-            painter.rect_filled(bar, 1.0, p.text_primary);
+            painter.rect_filled(bar, 1.0, selected_accent);
         }
 
         let icon_center = Pos2::new(rect.left() + 19.0, rect.center().y);

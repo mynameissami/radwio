@@ -12,9 +12,10 @@ impl MetricTile {
         accent: Color32,
         progress: Option<f32>,
     ) {
+        let p = Theme::p();
         egui::Frame::new()
-            .fill(Theme::BG_CARD)
-            .stroke(Stroke::new(1.0, Theme::BORDER_COLOR))
+            .fill(p.bg_card)
+            .stroke(Stroke::new(1.0, p.border))
             .corner_radius(0)
             .inner_margin(12)
             .show(ui, |ui| {
@@ -23,7 +24,7 @@ impl MetricTile {
                         RichText::new(title.to_uppercase())
                             .size(9.5)
                             .strong()
-                            .color(Theme::TEXT_MUTED),
+                            .color(p.text_disabled),
                     );
                     ui.add_space(2.0);
                     ui.label(RichText::new(value).size(24.0).strong().color(accent));
@@ -39,7 +40,7 @@ impl MetricTile {
                         let painter = ui.painter();
 
                         // Flat track + fill — no rounded ends
-                        painter.rect_filled(rect, 0.0, Color32::from_rgb(26, 33, 46));
+                        painter.rect_filled(rect, 0.0, p.track_bg);
 
                         let filled_width = (bar_width * ratio.clamp(0.0, 1.0)).max(2.0);
                         let fill_rect =
@@ -48,11 +49,7 @@ impl MetricTile {
                     }
 
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(subtitle)
-                            .size(10.5)
-                            .color(Theme::TEXT_SECONDARY),
-                    );
+                    ui.label(RichText::new(subtitle).size(10.5).color(p.text_secondary));
                 });
             });
     }

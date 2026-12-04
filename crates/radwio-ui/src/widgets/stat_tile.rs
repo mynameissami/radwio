@@ -1,7 +1,7 @@
 // stat_tile(ui, label, value, delta) — large monospace value with label and optional delta
 
 use crate::theme::Theme;
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, delta: Option<&str>) {
     let p = Theme::p();
@@ -29,7 +29,7 @@ pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, delta: Option<&str>) {
                 } else if d.starts_with('-') {
                     p.err
                 } else {
-                    Color32::from_rgb(154, 166, 181)
+                    p.text_secondary
                 };
                 ui.label(RichText::new(d).size(12.0).color(color));
             }

@@ -1,6 +1,6 @@
 use crate::icons::Icons;
 use crate::theme::Theme;
-use egui::{Color32, CursorIcon, Frame, Margin, Pos2, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{CursorIcon, Frame, Margin, Pos2, RichText, Sense, Stroke, Ui, Vec2};
 
 pub struct QuickControlsGrid;
 
@@ -41,85 +41,96 @@ impl QuickControlsGrid {
 
                 if is_simulation_mode {
                     // Row 1: Run/Pause Simulation | Stop | Reset
-                    ui.columns(3, |cols| {
+                    let spacing = 8.0;
+                    let avail = ui.available_width().max(120.0);
+                    let col_w = ((avail - 2.0 * spacing) / 3.0).max(80.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = spacing;
+                        ui.spacing_mut().item_spacing.y = spacing;
                         let (run_icon, run_label) = if is_running {
                             ("pause", "Pause Sim")
                         } else {
-                            ("play", "Run Simulation")
+                            ("play", "Run Sim")
                         };
                         Self::tile(
-                            &mut cols[0],
+                            ui,
                             tile_h,
                             run_icon,
                             run_label,
                             true,
                             true,
                             on_primary_toggle,
+                            col_w,
                         );
                         Self::tile(
-                            &mut cols[1],
+                            ui,
                             tile_h,
                             "stop",
                             "Stop",
                             false,
                             is_running,
                             on_secondary_1,
+                            col_w,
                         );
                         Self::tile(
-                            &mut cols[2],
+                            ui,
                             tile_h,
                             "reload",
                             "Reset",
                             false,
                             has_sim_activity,
                             on_secondary_2,
+                            col_w,
                         );
                     });
 
                     ui.add_space(6.0);
 
                     // Row 2: Add Node | Remove Node | Configure | Export
-                    ui.columns(4, |cols| {
+                    let avail2 = ui.available_width().max(120.0);
+                    let col_w4 = if avail2 < 420.0 {
+                        ((avail2 - spacing) / 2.0).max(90.0)
+                    } else {
+                        ((avail2 - 3.0 * spacing) / 4.0).max(80.0)
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = spacing;
+                        ui.spacing_mut().item_spacing.y = spacing;
                         Self::tile(
-                            &mut cols[0],
-                            tile_h,
-                            "plus",
-                            "Add Node",
-                            false,
-                            true,
-                            on_tile_4,
+                            ui, tile_h, "plus", "Add Node", false, true, on_tile_4, col_w4,
                         );
                         Self::tile(
-                            &mut cols[1],
+                            ui,
                             tile_h,
                             "minus",
                             "Remove Node",
                             false,
                             true,
                             on_tile_5,
+                            col_w4,
                         );
                         Self::tile(
-                            &mut cols[2],
+                            ui,
                             tile_h,
                             "gear",
                             "Configure",
                             false,
                             true,
                             on_tile_6,
+                            col_w4,
                         );
                         Self::tile(
-                            &mut cols[3],
-                            tile_h,
-                            "download",
-                            "Export",
-                            false,
-                            true,
-                            on_export,
+                            ui, tile_h, "download", "Export", false, true, on_export, col_w4,
                         );
                     });
                 } else {
-                    // Hardware Mode: real device controls with accurate enabled/disabled gating
-                    ui.columns(3, |cols| {
+                    // Hardware Mode: real device controls
+                    let spacing = 8.0;
+                    let avail = ui.available_width().max(120.0);
+                    let col_w = ((avail - 2.0 * spacing) / 3.0).max(90.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = spacing;
+                        ui.spacing_mut().item_spacing.y = spacing;
                         let conn_label = if hardware_connected {
                             "Disconnect"
                         } else {
@@ -127,69 +138,59 @@ impl QuickControlsGrid {
                         };
                         let can_conn = hardware_connected || has_port_configured;
                         Self::tile(
-                            &mut cols[0],
+                            ui,
                             tile_h,
                             "plug",
                             conn_label,
                             !hardware_connected && can_conn,
                             can_conn,
                             on_primary_toggle,
+                            col_w,
                         );
                         Self::tile(
-                            &mut cols[1],
+                            ui,
                             tile_h,
                             "reload",
                             "Scan Ports",
                             false,
                             true,
                             on_secondary_1,
+                            col_w,
                         );
                         Self::tile(
-                            &mut cols[2],
+                            ui,
                             tile_h,
                             "chip",
                             "Query Info",
                             false,
                             hardware_connected,
                             on_secondary_2,
+                            col_w,
                         );
-                    });
 
-                    ui.add_space(6.0);
-
-                    ui.columns(3, |cols| {
+                        ui.add_space(0.0); // keep wrapping behavior predictable
                         Self::tile(
-                            &mut cols[0],
-                            tile_h,
-                            "signal",
-                            "Terminal",
-                            false,
-                            true,
-                            on_tile_4,
+                            ui, tile_h, "signal", "Terminal", false, true, on_tile_4, col_w,
                         );
                         Self::tile(
-                            &mut cols[1],
+                            ui,
                             tile_h,
                             "bolt",
                             "Power PPK2",
                             false,
                             true,
                             on_tile_5,
+                            col_w,
                         );
                         Self::tile(
-                            &mut cols[2],
-                            tile_h,
-                            "download",
-                            "Export",
-                            false,
-                            true,
-                            on_export,
+                            ui, tile_h, "download", "Export", false, true, on_export, col_w,
                         );
                     });
                 }
             });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn tile(
         ui: &mut Ui,
         tile_h: f32,
@@ -198,15 +199,15 @@ impl QuickControlsGrid {
         primary: bool,
         enabled: bool,
         triggered: &mut bool,
+        col_w: f32,
     ) {
         let p = Theme::p();
-        let w = ui.available_width();
         let sense = if enabled {
             Sense::click()
         } else {
             Sense::hover()
         };
-        let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(w, tile_h), sense);
+        let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(col_w, tile_h), sense);
         if enabled {
             resp = resp.on_hover_cursor(CursorIcon::PointingHand);
         }
@@ -220,12 +221,12 @@ impl QuickControlsGrid {
         } else if primary {
             if resp.is_pointer_button_down_on() {
                 (
-                    Color32::from_rgb(200, 205, 214),
+                    p.cta_pressed_bg,
                     Stroke::new(1.0, p.text_primary),
                     p.bg_base,
                 )
             } else if resp.hovered() {
-                (Color32::WHITE, Stroke::new(1.0, Color32::WHITE), p.bg_base)
+                (p.cta_hover_bg, Stroke::new(1.0, p.cta_hover_bg), p.bg_base)
             } else {
                 (p.text_primary, Stroke::new(1.0, p.text_primary), p.bg_base)
             }

@@ -2,7 +2,7 @@
 
 use crate::theme::Theme;
 use crate::widgets::{status_pill, Status};
-use egui::{Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{FontId, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use radwio_domain::prelude::*;
 use std::collections::HashMap;
 
@@ -91,7 +91,7 @@ impl TopologyView {
             };
 
             // Subtle dot grid (every 32px)
-            let dot_color = Color32::from_rgb(28, 36, 50);
+            let dot_color = p.canvas_dot;
             let spacing = 32.0_f32;
             let mut gx = to_screen.left() + (coord_pos.x - to_screen.left()) % spacing;
             while gx <= to_screen.right() {
@@ -234,11 +234,11 @@ impl TopologyView {
                 // Node fill + border
                 let (fill, border) = match node.status {
                     NodeStatus::Active => match node.role {
-                        NodeRole::Gateway => (Color32::from_rgb(10, 36, 50), p.accent),
-                        NodeRole::Relay => (Color32::from_rgb(18, 28, 42), p.accent_blue),
+                        NodeRole::Gateway => (p.node_gateway_bg, p.accent),
+                        NodeRole::Relay => (p.node_relay_bg, p.accent_blue),
                         NodeRole::EndNode => (p.bg_raised, p.ok),
                     },
-                    NodeStatus::Sleeping => (Color32::from_rgb(40, 34, 12), p.warn),
+                    NodeStatus::Sleeping => (p.node_sleeping_bg, p.warn),
                     NodeStatus::Offline => (p.bg_raised, p.text_disabled),
                 };
                 painter.circle_filled(node_pos, radius, fill);
@@ -261,7 +261,7 @@ impl TopologyView {
                     painter.circle_stroke(
                         node_pos,
                         radius + 10.0,
-                        Stroke::new(0.8, Color32::from_rgb(0, 90, 110)),
+                        Stroke::new(0.8, p.node_gateway_ring),
                     );
                 }
 

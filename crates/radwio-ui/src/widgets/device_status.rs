@@ -29,7 +29,6 @@ impl DeviceStatusWidget {
             .corner_radius(10)
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
-                ui.set_min_height(238.0);
                 ui.horizontal(|ui| {
                     Icons::show_icon_box(ui, "plug", 15.0, p.text_primary, Color32::TRANSPARENT, 0);
                     ui.add_space(4.0);
@@ -70,7 +69,7 @@ impl DeviceStatusWidget {
 
                 ui.horizontal(|ui| {
                     let (badge_text, badge_col, badge_bg) = if is_connected {
-                        ("Connected", p.ok, Color32::from_rgb(10, 32, 20))
+                        ("Connected", p.ok, p.status_ok_bg)
                     } else {
                         ("Disconnected", p.text_secondary, p.bg_raised)
                     };

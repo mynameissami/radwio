@@ -49,6 +49,12 @@ impl PPK2Dataset {
         notes: &str,
         csv_content: &str,
     ) -> Result<Self, ImportError> {
+        if !supply_voltage_v.is_finite() || supply_voltage_v <= 0.0 {
+            return Err(ImportError::InvalidFormat(
+                "Supply voltage must be a finite positive number".into(),
+            ));
+        }
+
         let mut samples: Vec<PowerSample> = Vec::new();
         let mut sum = 0.0;
         let mut max_curr = f64::MIN;
@@ -81,6 +87,12 @@ impl PPK2Dataset {
             let curr_val: f64 = parts[1].parse().map_err(|e| {
                 ImportError::InvalidFormat(format!("Line {}: current error {:?}", line_idx + 1, e))
             })?;
+            if !time_val.is_finite() || !curr_val.is_finite() {
+                return Err(ImportError::InvalidFormat(format!(
+                    "Line {}: non-finite numeric value",
+                    line_idx + 1
+                )));
+            }
 
             let time_sec = time_val * time_scale_to_sec;
             let curr_ma = curr_val * curr_scale_to_ma;
@@ -229,5 +241,15 @@ mod tests {
         assert!((wavg - 10.0).abs() < 1e-6);
         assert!((wpeak - 10.0).abs() < 1e-6);
         assert!(wcharge > 0.0);
+    }
+
+    #[test]
+    fn test_rejects_nan_and_invalid_voltage() {
+        let nan_csv = "Time(s),Current(mA)\n0.001,NaN\n";
+        assert!(PPK2Dataset::parse_csv_str("BadFloat", nan_csv).is_err());
+
+        let valid_csv = "Time(s),Current(mA)\n0.001,10.0\n0.002,12.0\n";
+        assert!(PPK2Dataset::parse_csv_with_metadata("ZeroV", "Node", 0.0, "", valid_csv).is_err());
+        assert!(PPK2Dataset::parse_csv_with_metadata("NegV", "Node", -3.3, "", valid_csv).is_err());
     }
 }

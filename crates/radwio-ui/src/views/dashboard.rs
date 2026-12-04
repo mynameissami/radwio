@@ -15,6 +15,18 @@ use radwio_hardware::{DeviceProfile, HardwareLogEntry, SerialPortInfo, WioE5Devi
 use radwio_import::PPK2Dataset;
 use std::collections::HashMap;
 
+/// Spec for a single dashboard hero stat tile, decoupled from layout so cards
+/// can be arranged responsively without overflowing the viewport.
+struct HeroCardSpec {
+    icon: &'static str,
+    label: &'static str,
+    value: String,
+    delta: String,
+    delta_dir: Option<bool>,
+    color: Color32,
+    spark: Vec<f32>,
+}
+
 pub struct DashboardView;
 
 impl DashboardView {
@@ -69,7 +81,10 @@ impl DashboardView {
                     .corner_radius(10)
                     .inner_margin(Margin::symmetric(14, 12))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.spacing_mut().item_spacing.y = 8.0;
+
                             Frame::new()
                                 .fill(p.bg_raised)
                                 .stroke(Stroke::new(1.0, p.border))
@@ -85,10 +100,9 @@ impl DashboardView {
                                         0,
                                     );
                                 });
-                            ui.add_space(8.0);
 
                             ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(
                                         RichText::new("radwio")
                                             .size(20.0)
@@ -141,7 +155,8 @@ impl DashboardView {
                                 );
                             });
 
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            // CTA wraps to next line on narrow widths instead of overflowing.
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 if is_simulation_mode {
                                     let (btn_icon, run_text) = if is_running {
                                         ("pause", "Pause Simulation")
@@ -169,377 +184,367 @@ impl DashboardView {
 
                 ui.add_space(8.0);
 
-                // ── ROW 2: 5 Hero Stat Cards (Monochrome Icons + Real Values + Preserved Graphs) ──
-                ui.columns(5, |cols| {
-                    if is_simulation_mode {
-                        let active_nodes = topology
-                            .nodes
-                            .values()
-                            .filter(|n| n.status == NodeStatus::Active)
-                            .count();
-                        let node_spark = vec![0.4_f32; topology.nodes.len().max(2)];
-                        HeroStatTile::show(
-                            &mut cols[0],
-                            "mesh",
-                            "Nodes",
-                            &format!("{}", topology.nodes.len()),
-                            &format!("{} active", active_nodes),
-                            None,
-                            p.accent,
-                            &node_spark,
-                        );
+                // ── ROW 2: 5 Hero Stat Cards (responsive exact-fit columns — no horizontal overflow) ──
+                let mut hero_specs: Vec<HeroCardSpec> = Vec::with_capacity(5);
+                if is_simulation_mode {
+                    let active_nodes = topology
+                        .nodes
+                        .values()
+                        .filter(|n| n.status == NodeStatus::Active)
+                        .count();
+                    let node_spark = vec![0.4_f32; topology.nodes.len().max(2)];
+                    hero_specs.push(HeroCardSpec {
+                        icon: "mesh",
+                        label: "Nodes",
+                        value: format!("{}", topology.nodes.len()),
+                        delta: format!("{} active", active_nodes),
+                        delta_dir: None,
+                        color: p.accent,
+                        spark: node_spark,
+                    });
 
-                        let tx_spark = Self::packet_sparkline(packets, false);
-                        HeroStatTile::show(
-                            &mut cols[1],
-                            "send",
-                            "Packets Sent",
-                            &format!("{}", stats.total_transmitted),
-                            &format!("{} in flight", active_transmissions.len()),
-                            None,
-                            p.accent_blue,
-                            &tx_spark,
-                        );
+                    let tx_spark = Self::packet_sparkline(packets, false);
+                    hero_specs.push(HeroCardSpec {
+                        icon: "send",
+                        label: "Packets Sent",
+                        value: format!("{}", stats.total_transmitted),
+                        delta: format!("{} in flight", active_transmissions.len()),
+                        delta_dir: None,
+                        color: p.accent_blue,
+                        spark: tx_spark,
+                    });
 
-                        let rx_spark = Self::packet_sparkline(packets, true);
-                        HeroStatTile::show(
-                            &mut cols[2],
-                            "check",
-                            "Packets Received",
-                            &format!("{}", stats.total_received),
-                            &format!("{} lost", stats.total_lost + stats.total_collided),
-                            None,
-                            p.accent_green,
-                            &rx_spark,
-                        );
+                    let rx_spark = Self::packet_sparkline(packets, true);
+                    hero_specs.push(HeroCardSpec {
+                        icon: "check",
+                        label: "Packets Received",
+                        value: format!("{}", stats.total_received),
+                        delta: format!("{} lost", stats.total_lost + stats.total_collided),
+                        delta_dir: None,
+                        color: p.accent_green,
+                        spark: rx_spark.clone(),
+                    });
 
-                        let pdr_val = if stats.total_transmitted > 0 {
-                            format!("{:.1}%", stats.delivery_ratio * 100.0)
-                        } else {
-                            "—".to_string()
-                        };
-                        let pdr_dir = if stats.total_transmitted > 0 {
-                            Some(stats.delivery_ratio >= 0.8)
-                        } else {
-                            None
-                        };
-                        HeroStatTile::show(
-                            &mut cols[3],
-                            "shield",
-                            "Delivery Ratio",
-                            &pdr_val,
-                            &format!("{:.1}ms air", stats.total_airtime_ms),
-                            pdr_dir,
-                            p.accent_green,
-                            &rx_spark,
-                        );
-
-                        let lat_val = if stats.total_received > 0 {
-                            format!("{:.1} ms", stats.average_latency_ms)
-                        } else {
-                            "—".to_string()
-                        };
-                        let lat_sub = if stats.total_received > 0 {
-                            format!(
-                                "{:.0}-{:.0}ms",
-                                stats.min_latency_ms, stats.max_latency_ms
-                            )
-                        } else {
-                            "No RX yet".to_string()
-                        };
-                        let lat_spark = Self::latency_sparkline(packets);
-                        HeroStatTile::show(
-                            &mut cols[4],
-                            "clock",
-                            "Avg Latency",
-                            &lat_val,
-                            &lat_sub,
-                            None,
-                            p.accent_purple,
-                            &lat_spark,
-                        );
+                    let pdr_val = if stats.total_transmitted > 0 {
+                        format!("{:.1}%", stats.delivery_ratio * 100.0)
                     } else {
-                        let all_hw_logs = hardware_logs.iter().chain(secondary_hardware_logs.iter());
-                        let tx_cmds = all_hw_logs
-                            .clone()
-                            .filter(|l| l.direction == "TX")
-                            .count();
-                        let rx_resps = all_hw_logs
-                            .clone()
-                            .filter(|l| l.direction == "RX")
-                            .count();
-                        let err_count = all_hw_logs.filter(|l| l.direction == "ERR").count();
-                        let active_hw_nodes = usize::from(is_hardware_connected)
-                            + usize::from(secondary_hardware_connected);
-                        let active_hw_label = format!("{} active", active_hw_nodes);
+                        "—".to_string()
+                    };
+                    let pdr_dir = if stats.total_transmitted > 0 {
+                        Some(stats.delivery_ratio >= 0.8)
+                    } else {
+                        None
+                    };
+                    hero_specs.push(HeroCardSpec {
+                        icon: "shield",
+                        label: "Delivery Ratio",
+                        value: pdr_val,
+                        delta: format!("{:.1}ms air", stats.total_airtime_ms),
+                        delta_dir: pdr_dir,
+                        color: p.accent_green,
+                        spark: rx_spark,
+                    });
 
-                        HeroStatTile::show(
-                            &mut cols[0],
-                            "plug",
-                            "Serial Ports",
-                            &format!("{}", discovered_ports.len()),
-                            &active_hw_label,
-                            None,
-                            p.accent_green,
-                            if discovered_ports.is_empty() {
-                                &[]
-                            } else {
-                                &[0.4, 0.8]
-                            },
-                        );
+                    let lat_val = if stats.total_received > 0 {
+                        format!("{:.1} ms", stats.average_latency_ms)
+                    } else {
+                        "—".to_string()
+                    };
+                    let lat_sub = if stats.total_received > 0 {
+                        format!(
+                            "{:.0}-{:.0}ms",
+                            stats.min_latency_ms, stats.max_latency_ms
+                        )
+                    } else {
+                        "No RX yet".to_string()
+                    };
+                    let lat_spark = Self::latency_sparkline(packets);
+                    hero_specs.push(HeroCardSpec {
+                        icon: "clock",
+                        label: "Avg Latency",
+                        value: lat_val,
+                        delta: lat_sub,
+                        delta_dir: None,
+                        color: p.accent_purple,
+                        spark: lat_spark,
+                    });
+                } else {
+                    let all_hw_logs = hardware_logs.iter().chain(secondary_hardware_logs.iter());
+                    let tx_cmds = all_hw_logs
+                        .clone()
+                        .filter(|l| l.direction == "TX")
+                        .count();
+                    let rx_resps = all_hw_logs
+                        .clone()
+                        .filter(|l| l.direction == "RX")
+                        .count();
+                    let err_count = all_hw_logs.filter(|l| l.direction == "ERR").count();
+                    let active_hw_nodes = usize::from(is_hardware_connected)
+                        + usize::from(secondary_hardware_connected);
+                    let active_hw_label = format!("{} active", active_hw_nodes);
 
-                        HeroStatTile::show(
-                            &mut cols[1],
-                            "send",
-                            "AT Commands",
-                            &format!("{}", tx_cmds),
-                            "host TX",
-                            None,
-                            p.accent_blue,
-                            if tx_cmds == 0 { &[] } else { &[0.3, 0.7] },
-                        );
+                    hero_specs.push(HeroCardSpec {
+                        icon: "plug",
+                        label: "Serial Ports",
+                        value: format!("{}", discovered_ports.len()),
+                        delta: active_hw_label,
+                        delta_dir: None,
+                        color: p.accent_green,
+                        spark: if discovered_ports.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![0.4, 0.8]
+                        },
+                    });
 
-                        HeroStatTile::show(
-                            &mut cols[2],
-                            "check",
-                            "Parsed Responses",
-                            &format!("{}", rx_resps),
-                            &format!("{} errors", err_count),
-                            None,
-                            p.accent,
-                            if rx_resps == 0 { &[] } else { &[0.4, 0.9] },
-                        );
+                    hero_specs.push(HeroCardSpec {
+                        icon: "send",
+                        label: "AT Commands",
+                        value: format!("{}", tx_cmds),
+                        delta: "host TX".to_string(),
+                        delta_dir: None,
+                        color: p.accent_blue,
+                        spark: if tx_cmds == 0 {
+                            Vec::new()
+                        } else {
+                            vec![0.3, 0.7]
+                        },
+                    });
 
-                        let fw = device_info.firmware.as_deref().unwrap_or("—");
-                        let addr_sub = device_info.dev_addr.as_deref().unwrap_or("Unqueried");
-                        HeroStatTile::show(
-                            &mut cols[3],
-                            "chip",
-                            "Wio-E5 Firmware",
-                            fw,
-                            addr_sub,
-                            None,
-                            p.accent_purple,
-                            if device_info.firmware.is_some() {
-                                &[0.6, 0.6]
-                            } else {
-                                &[]
-                            },
-                        );
+                    hero_specs.push(HeroCardSpec {
+                        icon: "check",
+                        label: "Parsed Responses",
+                        value: format!("{}", rx_resps),
+                        delta: format!("{} errors", err_count),
+                        delta_dir: None,
+                        color: p.accent,
+                        spark: if rx_resps == 0 {
+                            Vec::new()
+                        } else {
+                            vec![0.4, 0.9]
+                        },
+                    });
 
-                        let avg_curr = match ppk2_dataset {
-                            Some(ds) => format!("{:.2} mA", ds.average_current_ma),
-                            None => "—".to_string(),
-                        };
-                        let curr_sub = match ppk2_dataset {
-                            Some(ds) => format!("{} samples", ds.sample_count),
-                            None => "No PPK2".to_string(),
-                        };
-                        let ppk_spark = match ppk2_dataset {
-                            Some(ds) => ds.normalized_waveform(12),
-                            None => Vec::new(),
-                        };
-                        HeroStatTile::show(
-                            &mut cols[4],
-                            "bolt",
-                            "PPK2 Avg Current",
-                            &avg_curr,
-                            &curr_sub,
-                            None,
-                            p.accent_orange,
-                            &ppk_spark,
-                        );
+                    let fw = device_info.firmware.as_deref().unwrap_or("—");
+                    let addr_sub = device_info.dev_addr.as_deref().unwrap_or("Unqueried");
+                    hero_specs.push(HeroCardSpec {
+                        icon: "chip",
+                        label: "Wio-E5 Firmware",
+                        value: fw.to_string(),
+                        delta: addr_sub.to_string(),
+                        delta_dir: None,
+                        color: p.accent_purple,
+                        spark: if device_info.firmware.is_some() {
+                            vec![0.6, 0.6]
+                        } else {
+                            Vec::new()
+                        },
+                    });
+
+                    let avg_curr = match ppk2_dataset {
+                        Some(ds) => format!("{:.2} mA", ds.average_current_ma),
+                        None => "—".to_string(),
+                    };
+                    let curr_sub = match ppk2_dataset {
+                        Some(ds) => format!("{} samples", ds.sample_count),
+                        None => "No PPK2".to_string(),
+                    };
+                    let ppk_spark = match ppk2_dataset {
+                        Some(ds) => ds.normalized_waveform(12),
+                        None => Vec::new(),
+                    };
+                    hero_specs.push(HeroCardSpec {
+                        icon: "bolt",
+                        label: "PPK2 Avg Current",
+                        value: avg_curr,
+                        delta: curr_sub,
+                        delta_dir: None,
+                        color: p.accent_orange,
+                        spark: ppk_spark,
+                    });
+                }
+
+                Self::render_hero_cards(ui, &hero_specs);
+
+                ui.add_space(8.0);
+
+                // ── ROW 3: Middle Section (responsive, no hardcoded card heights) ──
+                let avail_w = ui.available_width().max(1.0);
+                let cols = if avail_w >= 1100.0 {
+                    3usize
+                } else if avail_w >= 700.0 {
+                    2usize
+                } else {
+                    1usize
+                };
+
+                let row3_panels: Vec<usize> = (0..3).collect();
+                for (row_idx, chunk) in row3_panels.chunks(cols).enumerate() {
+                    ui.columns(chunk.len(), |uis| {
+                        for (i, &panel) in chunk.iter().enumerate() {
+                            let ui = &mut uis[i];
+                            match panel {
+                                0 => {
+                                    let mut on_topo_expand = false;
+                                    TopologyCanvasWidget::show(
+                                        ui,
+                                        topology,
+                                        active_transmissions,
+                                        virtual_time_ms,
+                                        is_simulation_mode,
+                                        is_hardware_connected,
+                                        secondary_hardware_connected,
+                                        device_info,
+                                        secondary_device_info,
+                                        discovered_ports,
+                                        &mut on_topo_expand,
+                                    );
+                                    if on_topo_expand {
+                                        *nav_target = NavigationSection::Topology;
+                                    }
+                                }
+                                1 => {
+                                    PerformanceMetricsChart::show(
+                                        ui,
+                                        metrics_time_range,
+                                        is_simulation_mode,
+                                        packets,
+                                        virtual_time_ms,
+                                        hardware_logs,
+                                    );
+                                }
+                                _ => {
+                                    DeviceStatusWidget::show(
+                                        ui,
+                                        is_hardware_connected,
+                                        secondary_hardware_connected,
+                                        device_profile,
+                                        serial_port,
+                                        discovered_ports,
+                                        device_info,
+                                        hardware_error,
+                                        on_hw_connect_toggle,
+                                        on_hw_refresh_ports,
+                                        on_hw_query_info,
+                                    );
+                                }
+                            }
+                        }
+                    });
+                    if row_idx + 1 < row3_panels.chunks(cols).len() {
+                        ui.add_space(8.0);
                     }
-                });
+                }
 
                 ui.add_space(8.0);
 
-                // ── ROW 3: Middle Section (40% : 38% : 22%) ──────────────────
-                let total_w = ui.available_width() - 16.0;
-                let w_col0 = (total_w * 0.40).max(200.0);
-                let w_col1 = (total_w * 0.38).max(200.0);
-                let w_col2 = (total_w - w_col0 - w_col1).max(190.0);
-
-                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(w_col0, 266.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            let mut on_topo_expand = false;
-                            TopologyCanvasWidget::show(
-                                ui,
-                                topology,
-                                active_transmissions,
-                                virtual_time_ms,
-                                is_simulation_mode,
-                                is_hardware_connected,
-                                secondary_hardware_connected,
-                                device_info,
-                                secondary_device_info,
-                                discovered_ports,
-                                &mut on_topo_expand,
-                            );
-                            if on_topo_expand {
-                                *nav_target = NavigationSection::Topology;
-                            }
-                        },
-                    );
-
-                    ui.add_space(8.0);
-
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(w_col1, 266.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            PerformanceMetricsChart::show(
-                                ui,
-                                metrics_time_range,
-                                is_simulation_mode,
-                                packets,
-                                virtual_time_ms,
-                                hardware_logs,
-                            );
-                        },
-                    );
-
-                    ui.add_space(8.0);
-
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(w_col2, 266.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            DeviceStatusWidget::show(
-                                ui,
-                                is_hardware_connected,
-                                secondary_hardware_connected,
-                                device_profile,
-                                serial_port,
-                                discovered_ports,
-                                device_info,
-                                hardware_error,
-                                on_hw_connect_toggle,
-                                on_hw_refresh_ports,
-                                on_hw_query_info,
-                            );
-                        },
-                    );
-                });
-
-                ui.add_space(8.0);
-
-                // ── ROW 4: Bottom Section (40% : 38% : 22%) ──────────────────
-                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(w_col0, 200.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            let mut on_view_all = false;
-                            LivePacketStreamWidget::show(
-                                ui,
-                                is_simulation_mode,
-                                packets,
-                                hardware_logs,
-                                &mut on_view_all,
-                            );
-                            if on_view_all {
-                                *nav_target = if is_simulation_mode {
-                                    NavigationSection::PacketAnalyzer
-                                } else {
-                                    NavigationSection::Hardware
-                                };
-                            }
-                        },
-                    );
-
-                    ui.add_space(8.0);
-
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(w_col1, 200.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            let mut on_primary = false;
-                            let mut on_sec1 = false;
-                            let mut on_sec2 = false;
-                            let mut on_tile4 = false;
-                            let mut on_tile5 = false;
-                            let mut on_tile6 = false;
-
-                            QuickControlsGrid::show(
-                                ui,
-                                is_simulation_mode,
-                                is_running,
-                                !packets.is_empty() || virtual_time_ms > 0,
-                                is_hardware_connected,
-                                !serial_port.trim().is_empty(),
-                                &mut on_primary,
-                                &mut on_sec1,
-                                &mut on_sec2,
-                                &mut on_tile4,
-                                &mut on_tile5,
-                                &mut on_tile6,
-                                on_export,
-                            );
-
-                            if is_simulation_mode {
-                                if on_primary {
-                                    *on_run_toggle = true;
+                // ── ROW 4: Bottom Section (responsive, natural card heights) ──
+                let row4_panels: Vec<usize> = (0..3).collect();
+                let row4_chunks: Vec<_> = row4_panels.chunks(cols).collect();
+                for (row_idx, chunk) in row4_chunks.iter().enumerate() {
+                    ui.columns(chunk.len(), |uis| {
+                        for (i, &panel) in chunk.iter().enumerate() {
+                            let ui = &mut uis[i];
+                            match panel {
+                                0 => {
+                                    let mut on_view_all = false;
+                                    LivePacketStreamWidget::show(
+                                        ui,
+                                        is_simulation_mode,
+                                        packets,
+                                        hardware_logs,
+                                        &mut on_view_all,
+                                    );
+                                    if on_view_all {
+                                        *nav_target = if is_simulation_mode {
+                                            NavigationSection::PacketAnalyzer
+                                        } else {
+                                            NavigationSection::Hardware
+                                        };
+                                    }
                                 }
-                                if on_sec1 {
-                                    *on_stop = true;
+                                1 => {
+                                    let mut on_primary = false;
+                                    let mut on_sec1 = false;
+                                    let mut on_sec2 = false;
+                                    let mut on_tile4 = false;
+                                    let mut on_tile5 = false;
+                                    let mut on_tile6 = false;
+
+                                    QuickControlsGrid::show(
+                                        ui,
+                                        is_simulation_mode,
+                                        is_running,
+                                        !packets.is_empty() || virtual_time_ms > 0,
+                                        is_hardware_connected,
+                                        !serial_port.trim().is_empty(),
+                                        &mut on_primary,
+                                        &mut on_sec1,
+                                        &mut on_sec2,
+                                        &mut on_tile4,
+                                        &mut on_tile5,
+                                        &mut on_tile6,
+                                        on_export,
+                                    );
+
+                                    if is_simulation_mode {
+                                        if on_primary {
+                                            *on_run_toggle = true;
+                                        }
+                                        if on_sec1 {
+                                            *on_stop = true;
+                                        }
+                                        if on_sec2 {
+                                            *on_reset = true;
+                                        }
+                                        if on_tile4 {
+                                            *on_add_node = true;
+                                        }
+                                        if on_tile5 {
+                                            *on_remove_node = true;
+                                        }
+                                        if on_tile6 {
+                                            *on_configure = true;
+                                        }
+                                    } else {
+                                        if on_primary {
+                                            *on_hw_connect_toggle = true;
+                                        }
+                                        if on_sec1 {
+                                            *on_hw_refresh_ports = true;
+                                        }
+                                        if on_sec2 {
+                                            *on_hw_query_info = true;
+                                        }
+                                        if on_tile4 {
+                                            *nav_target = NavigationSection::Hardware;
+                                        }
+                                        if on_tile5 {
+                                            *nav_target = NavigationSection::PowerAnalysis;
+                                        }
+                                    }
                                 }
-                                if on_sec2 {
-                                    *on_reset = true;
-                                }
-                                if on_tile4 {
-                                    *on_add_node = true;
-                                }
-                                if on_tile5 {
-                                    *on_remove_node = true;
-                                }
-                                if on_tile6 {
-                                    *on_configure = true;
-                                }
-                            } else {
-                                if on_primary {
-                                    *on_hw_connect_toggle = true;
-                                }
-                                if on_sec1 {
-                                    *on_hw_refresh_ports = true;
-                                }
-                                if on_sec2 {
-                                    *on_hw_query_info = true;
-                                }
-                                if on_tile4 {
-                                    *nav_target = NavigationSection::Hardware;
-                                }
-                                if on_tile5 {
-                                    *nav_target = NavigationSection::PowerAnalysis;
+                                _ => {
+                                    RecentActivityWidget::show(
+                                        ui,
+                                        is_simulation_mode,
+                                        events,
+                                        hardware_logs,
+                                    );
+                                    ui.add_space(8.0);
+                                    let mut on_power_details = false;
+                                    PowerWidget::show(ui, ppk2_dataset, &mut on_power_details);
+                                    if on_power_details {
+                                        *nav_target = NavigationSection::PowerAnalysis;
+                                    }
                                 }
                             }
-                        },
-                    );
-
-                    ui.add_space(8.0);
-
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(w_col2, 200.0),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            RecentActivityWidget::show(
-                                ui,
-                                is_simulation_mode,
-                                events,
-                                hardware_logs,
-                            );
-                            ui.add_space(8.0);
-                            let mut on_power_details = false;
-                            PowerWidget::show(ui, ppk2_dataset, &mut on_power_details);
-                            if on_power_details {
-                                *nav_target = NavigationSection::PowerAnalysis;
-                            }
-                        },
-                    );
-                });
+                        }
+                    });
+                    if row_idx + 1 < row4_chunks.len() {
+                        ui.add_space(8.0);
+                    }
+                }
 
                 ui.add_space(12.0);
             });
@@ -566,12 +571,12 @@ impl DashboardView {
             )
         } else if resp.is_pointer_button_down_on() {
             (
-                Color32::from_rgb(200, 205, 214),
+                p.cta_pressed_bg,
                 Stroke::new(1.0, p.text_primary),
                 p.bg_base,
             )
         } else if resp.hovered() {
-            (Color32::WHITE, Stroke::new(1.0, Color32::WHITE), p.bg_base)
+            (p.cta_hover_bg, Stroke::new(1.0, p.cta_hover_bg), p.bg_base)
         } else {
             (p.text_primary, Stroke::new(1.0, p.text_primary), p.bg_base)
         };
@@ -596,6 +601,51 @@ impl DashboardView {
         );
 
         enabled && resp.clicked()
+    }
+
+    /// Renders the hero stat cards in a responsive grid.
+    ///
+    /// On wide viewports (>= 950px) the 5 cards fit exactly in one row using
+    /// explicit column widths so the 5th card never spills past the right edge.
+    /// On narrower viewports the cards wrap into a clean 3 + 2 two-row grid.
+    fn render_hero_cards(ui: &mut Ui, specs: &[HeroCardSpec]) {
+        let avail_w = ui.available_width().max(1.0);
+
+        // Responsive columns: keep cards readable, avoid cramming/squishing.
+        let cols = if avail_w >= 1200.0 {
+            5usize
+        } else if avail_w >= 900.0 {
+            3usize
+        } else if avail_w >= 560.0 {
+            2usize
+        } else {
+            1usize
+        };
+        let cols = cols.min(specs.len().max(1));
+
+        let chunks: Vec<&[HeroCardSpec]> = specs.chunks(cols).collect();
+        let last = chunks.len().saturating_sub(1);
+        for (idx, chunk) in chunks.into_iter().enumerate() {
+            // Use fixed column count per row so widths stay consistent/aligned.
+            ui.columns(cols, |col_uis| {
+                for (i, spec) in chunk.iter().enumerate() {
+                    HeroStatTile::show(
+                        &mut col_uis[i],
+                        spec.icon,
+                        spec.label,
+                        &spec.value,
+                        &spec.delta,
+                        spec.delta_dir,
+                        spec.color,
+                        &spec.spark,
+                    );
+                }
+                // Leave remaining columns empty to preserve alignment on partial rows.
+            });
+            if idx < last {
+                ui.add_space(8.0);
+            }
+        }
     }
 
     fn packet_sparkline(packets: &[Packet], delivered_only: bool) -> Vec<f32> {

@@ -28,7 +28,7 @@ impl PowerWidget {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (badge_label, badge_col, badge_bg) = if ppk2_dataset.is_some() {
-                            ("PPK2 Loaded", p.ok, Color32::from_rgb(10, 32, 20))
+                            ("PPK2 Loaded", p.ok, p.status_ok_bg)
                         } else {
                             ("No PPK2 Data", p.text_secondary, p.bg_raised)
                         };

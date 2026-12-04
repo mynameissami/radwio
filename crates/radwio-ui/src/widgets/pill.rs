@@ -18,10 +18,10 @@ impl Status {
         // (fill at low alpha, text / border)
         let p = Theme::p();
         match self {
-            Status::Ok => (Color32::from_rgb(10, 50, 28), p.ok),
-            Status::Warn => (Color32::from_rgb(50, 38, 8), p.warn),
-            Status::Err => (Color32::from_rgb(50, 18, 18), p.err),
-            Status::Accent => (Color32::from_rgb(10, 48, 58), p.accent),
+            Status::Ok => (p.status_ok_bg, p.ok),
+            Status::Warn => (p.status_warn_bg, p.warn),
+            Status::Err => (p.status_err_bg, p.err),
+            Status::Accent => (p.status_accent_bg, p.accent),
             Status::Neutral => (p.bg_raised, p.text_secondary),
         }
     }
@@ -53,9 +53,7 @@ pub fn provenance_badge(ui: &mut Ui, prov: Provenance) {
     let (label, color) = match prov {
         Provenance::Simulation => ("Simulation", p.accent),
         Provenance::Hardware => ("Hardware", p.ok),
-        Provenance::ImportedMeasurement => {
-            ("Imported Measurement", Color32::from_rgb(179, 136, 255))
-        }
+        Provenance::ImportedMeasurement => ("Imported Measurement", p.accent_purple),
         Provenance::Inferred => ("Inferred", p.warn),
     };
     Frame::new()

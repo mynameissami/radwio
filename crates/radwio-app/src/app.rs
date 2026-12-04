@@ -1,4 +1,4 @@
-use crate::updates::{check_for_update, REPOSITORY};
+use crate::paths;
 use chrono::Local;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui::{self, RichText};
@@ -177,12 +177,16 @@ pub struct RadwioApp {
     pub tx_worker: Sender<WorkerCommand>,
     pub rx_worker: Receiver<WorkerResponse>,
 
-    // Update checking
+    // Theme & UI Feedback
+    pub theme_mode: ThemeMode,
+    pub last_worker_error: Option<String>,
+
+    // Update checking (non-blocking via background worker)
     pub latest_github_version: Option<String>,
+    pub latest_release_url: Option<String>,
     pub update_check_error: Option<String>,
-    #[allow(dead_code)]
-    pub show_update_dialog: bool,
-    pub last_update_check: std::time::Instant,
+    pub update_check_in_flight: bool,
+    pub update_checked_once: bool,
 }
 
 impl RadwioApp {
@@ -204,7 +208,6 @@ impl RadwioApp {
             last_frame_time: Instant::now(),
             virtual_time_ms: 0,
             accumulated_advance_ms: 0.0,
-            last_update_check: Instant::now(),
             topology,
             sim_config: SimulationConfig::default(),
             active_transmissions: HashMap::new(),
@@ -246,9 +249,13 @@ impl RadwioApp {
             applied_rf_band: String::new(),
             applied_rf_antenna_verified: false,
             hardware_packets: Vec::new(),
+            theme_mode: Theme::mode(),
+            last_worker_error: None,
             latest_github_version: None,
+            latest_release_url: None,
             update_check_error: None,
-            show_update_dialog: false,
+            update_check_in_flight: false,
+            update_checked_once: false,
             hardware_events: Vec::new(),
             hw_event_seq: 0,
             secondary_hardware_connected: false,
@@ -299,7 +306,9 @@ impl RadwioApp {
                             node.total_airtime_ms = airtime;
                         }
                     }
-                    self.stats = PacketStats::compute_from_packets(&self.packets);
+                    if self.is_simulation_mode {
+                        self.stats = PacketStats::compute_from_packets(&self.packets);
+                    }
                 }
                 WorkerResponse::BatchDone {
                     virtual_time_ms,
@@ -310,9 +319,12 @@ impl RadwioApp {
                         events_processed,
                         virtual_time_ms
                     );
-                    self.stats = PacketStats::compute_from_packets(&self.packets);
+                    if self.is_simulation_mode {
+                        self.stats = PacketStats::compute_from_packets(&self.packets);
+                    }
                 }
                 WorkerResponse::ExperimentSaved(_exp) => {
+                    self.last_worker_error = None;
                     tracing::info!("Experiment successfully saved to SQLite database");
                 }
                 WorkerResponse::ExperimentLoaded {
@@ -411,8 +423,28 @@ impl RadwioApp {
                         self.stats = PacketStats::compute_from_packets(&self.hardware_packets);
                     }
                 }
+                WorkerResponse::UpdateCheckResult(res) => {
+                    self.update_check_in_flight = false;
+                    self.update_checked_once = true;
+                    match res {
+                        Ok(Some(info)) => {
+                            self.latest_github_version = Some(info.version);
+                            self.latest_release_url = Some(info.url);
+                            self.update_check_error = None;
+                        }
+                        Ok(None) => {
+                            self.latest_github_version = None;
+                            self.latest_release_url = None;
+                            self.update_check_error = None;
+                        }
+                        Err(err) => {
+                            self.update_check_error = Some(err);
+                        }
+                    }
+                }
                 WorkerResponse::Error(err) => {
                     tracing::error!("Worker error: {}", err);
+                    self.last_worker_error = Some(err);
                 }
             }
         }
@@ -1141,14 +1173,6 @@ impl eframe::App for RadwioApp {
         let p = Theme::p();
         Theme::apply_to_ctx(ctx);
 
-        // Periodic update check (once per ~5 seconds, throttled by wall-clock)
-        let now = std::time::Instant::now();
-        if now.duration_since(self.last_update_check).as_secs_f64() >= 5.0 {
-            self.last_update_check = now;
-            // Fire-and-forget; the result is surfaced in Settings / About.
-            let _ = check_for_update(env!("CARGO_PKG_VERSION"), REPOSITORY);
-        }
-
         self.poll_worker_responses();
         self.drive_comm_test_and_ping();
 
@@ -1218,9 +1242,15 @@ impl eframe::App for RadwioApp {
                     &mut self.show_right_panel,
                 );
             });
-        // Pause simulation if switching to Hardware Mode so sim never silently mutates background stats
-        if prev_mode && !self.is_simulation_mode {
-            self.playback = PlaybackState::Paused;
+        // Pause simulation if switching to Hardware Mode so sim never silently mutates background stats,
+        // and immediately recompute active session summary stats for the chosen mode.
+        if prev_mode != self.is_simulation_mode {
+            if !self.is_simulation_mode {
+                self.playback = PlaybackState::Paused;
+                self.stats = PacketStats::compute_from_packets(&self.hardware_packets);
+            } else {
+                self.stats = PacketStats::compute_from_packets(&self.packets);
+            }
         }
 
         // 2. BOTTOM STATUS BAR: breathable engineering status strip (strictly separated by mode)
@@ -1395,377 +1425,439 @@ impl eframe::App for RadwioApp {
             });
 
         // 6. CENTRAL PANEL: Active Workspace
-        egui::CentralPanel::default().show(ui, |ui| match self.navigation {
-            NavigationSection::Dashboard => {
-                DashboardView::show(
-                    ui,
-                    &mut self.topology,
-                    &self.stats,
-                    &self.packets,
-                    &self.events,
-                    &self.active_transmissions,
-                    self.virtual_time_ms,
-                    self.playback == PlaybackState::Running,
-                    self.hardware_connected,
-                    self.secondary_hardware_connected,
-                    self.is_simulation_mode,
-                    self.sim_config.regional_band,
-                    self.sim_config.enforce_duty_cycle,
-                    self.hw_device_profile,
-                    &mut self.serial_port,
-                    &self.discovered_ports,
-                    &self.device_info,
-                    &self.secondary_device_info,
-                    &self.hardware_logs,
-                    &self.secondary_hardware_logs,
-                    self.hardware_error.as_deref(),
-                    self.ppk2_dataset.as_ref(),
-                    &mut self.metrics_time_range,
-                    &mut self.navigation,
-                    &mut on_run_toggle,
-                    &mut on_stop,
-                    &mut on_reset,
-                    &mut on_add_node,
-                    &mut on_remove_node,
-                    &mut on_configure,
-                    &mut on_export,
-                    &mut on_hw_connect_toggle,
-                    &mut on_hw_refresh_ports,
-                    &mut on_hw_query_info,
-                );
-            }
-            NavigationSection::Topology => {
-                if TopologyView::show(
-                    ui,
-                    &mut self.topology,
-                    &mut self.selected_node_id,
-                    &self.active_transmissions,
-                    self.virtual_time_ms,
-                ) {
-                    topology_modified = true;
-                }
-            }
-            NavigationSection::Simulator => {
-                let mut on_config_changed = false;
-                let mut on_step_once = false;
-                let mut on_reseed = false;
-                let mut on_sim_batch = false;
-                let mut on_switch_preset = None;
-                let mut on_inject = None;
-
-                SimulatorView::show(
-                    ui,
-                    &mut self.seed,
-                    &mut self.speed_factor,
-                    &mut self.sim_config,
-                    &mut self.playback,
-                    self.events.len(),
-                    self.packets.len(),
-                    &mut on_reset,
-                    &mut on_config_changed,
-                    &mut on_step_once,
-                    &mut on_reseed,
-                    &mut on_sim_batch,
-                    &mut self.batch_event_count,
-                    &mut self.topology,
-                    &mut on_switch_preset,
-                    &mut self.selected_inject_node_id,
-                    &mut self.inject_payload,
-                    &mut on_inject,
-                );
-
-                if on_config_changed {
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::UpdateSimConfig(self.sim_config.clone()));
-                }
-                if let Some(is_mesh) = on_switch_preset {
-                    self.playback = PlaybackState::Paused;
-                    self.topology = if is_mesh {
-                        NetworkTopology::create_default_mesh()
-                    } else {
-                        NetworkTopology::create_default_star()
-                    };
-                    self.sim_config.mesh_routing_enabled = is_mesh;
-                    self.selected_node_id = None;
-                    self.selected_packet_id = None;
-                    self.selected_inject_node_id = self
-                        .topology
-                        .nodes
-                        .values()
-                        .find(|n| n.role == NodeRole::EndNode)
-                        .map(|n| n.id);
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::UpdateTopology(self.topology.clone()));
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::UpdateSimConfig(self.sim_config.clone()));
-                    let _ = self.tx_worker.send(WorkerCommand::Reset);
-                }
-                if on_step_once {
-                    self.playback = PlaybackState::Paused;
-                    let _ = self.tx_worker.send(WorkerCommand::Step);
-                }
-                if on_reseed {
-                    self.playback = PlaybackState::Paused;
-                    let _ = self.tx_worker.send(WorkerCommand::Reseed(self.seed));
-                }
-                if on_sim_batch {
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::BatchRun(self.batch_event_count));
-                }
-                if let Some((node_id, payload)) = on_inject {
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::InjectPacket(node_id, payload));
-                }
-            }
-            NavigationSection::PacketAnalyzer => {
-                let (active_packets, active_events, data_source) = if self.is_simulation_mode {
-                    (
-                        self.packets.as_slice(),
-                        self.events.as_slice(),
-                        DataSource::Simulation,
-                    )
-                } else {
-                    (
-                        self.hardware_packets.as_slice(),
-                        self.hardware_events.as_slice(),
-                        DataSource::Hardware,
-                    )
-                };
-                AnalyzerView::show(
-                    ui,
-                    active_packets,
-                    active_events,
-                    &self.topology,
-                    self.virtual_time_ms,
-                    data_source,
-                    &mut self.filters,
-                    &mut self.selected_packet_id,
-                    &mut self.comm_test,
-                );
-            }
-            NavigationSection::Experiments => {
-                let mut on_load = None;
-                let mut on_commit_save = false;
-                let mut on_save_notes = None;
-                ExperimentsView::show(
-                    ui,
-                    &self.experiments,
-                    &mut on_load,
-                    &mut self.save_dialog_open,
-                    &mut on_commit_save,
-                    &mut self.current_exp_name,
-                    &mut self.current_exp_desc,
-                    &mut self.editing_notes_id,
-                    &mut self.editing_notes_buf,
-                    &mut on_save_notes,
-                    &mut self.exp_compare_a,
-                    &mut self.exp_compare_b,
-                );
-                if on_commit_save {
-                    let _ = self.tx_worker.send(WorkerCommand::SaveExperiment {
-                        name: self.current_exp_name.clone(),
-                        description: self.current_exp_desc.clone(),
-                        seed: self.seed,
-                        source: if self.is_simulation_mode {
-                            DataSource::Simulation
-                        } else {
-                            DataSource::Hardware
-                        },
-                    });
-                }
-                if let Some((id, notes)) = on_save_notes {
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::UpdateExperimentNotes { id, notes });
-                }
-                if let Some(exp_id) = on_load {
-                    let _ = self.tx_worker.send(WorkerCommand::LoadExperiment(exp_id));
-                }
-            }
-            NavigationSection::Hardware => {
-                let mut on_hw2_connect_toggle = false;
-                let mut on_hw2_send_cmd: Option<(String, bool)> = None;
-                HardwareView::show(
-                    ui,
-                    self.hardware_connected,
-                    &mut self.serial_port,
-                    &mut self.baud_rate,
-                    &self.discovered_ports,
-                    &self.device_info,
-                    &mut self.hw_device_profile,
-                    &self.hardware_logs,
-                    &self.hardware_session,
-                    &mut self.hw_command_input,
-                    &mut self.hw_pending_confirmation,
-                    &mut self.hw_regional_band,
-                    &mut self.hw_antenna_verified,
-                    self.hardware_error.as_deref(),
-                    &mut on_hw_connect_toggle,
-                    &mut on_hw_refresh_ports,
-                    &mut on_hw_send_cmd,
-                    &mut on_hw_clear_logs,
-                    self.secondary_hardware_connected,
-                    &mut self.secondary_serial_port,
-                    &self.secondary_device_info,
-                    &self.secondary_hardware_logs,
-                    &self.secondary_hardware_session,
-                    self.secondary_hardware_error.as_deref(),
-                    &mut self.active_hw_node_target,
-                    &mut on_hw2_connect_toggle,
-                    &mut on_hw2_send_cmd,
-                );
-                if on_hw2_connect_toggle {
-                    if self.secondary_hardware_connected {
-                        let _ = self
-                            .tx_worker
-                            .send(WorkerCommand::DisconnectSecondaryHardware);
-                    } else {
-                        let _ = self
-                            .tx_worker
-                            .send(WorkerCommand::ConnectSecondaryHardware {
-                                port: self.secondary_serial_port.clone(),
-                                baud_rate: self.baud_rate,
-                            });
-                    }
-                }
-                if let Some((cmd, confirmed)) = on_hw2_send_cmd {
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::SendSecondaryHardwareCommand {
-                            raw: cmd,
-                            confirmed,
+        egui::CentralPanel::default().show(ui, |ui| {
+            if let Some(err_msg) = self.last_worker_error.clone() {
+                egui::Frame::new()
+                    .fill(p.status_err_bg)
+                    .stroke(egui::Stroke::new(1.0, p.err))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("Operation error: {err_msg}"))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(p.err),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if secondary_button(ui, "Dismiss").clicked() {
+                                        self.last_worker_error = None;
+                                    }
+                                },
+                            );
                         });
-                    self.hw_command_input.clear();
-                }
+                    });
+                ui.add_space(6.0);
             }
-            NavigationSection::PowerAnalysis => {
-                let mut on_save_ds = false;
-                let mut on_load_saved = None;
-                let mut on_delete_saved = None;
-                PowerView::show(
-                    ui,
-                    &mut self.ppk2_csv_path,
-                    &mut self.ppk2_device_name,
-                    &mut self.ppk2_supply_voltage_v,
-                    &mut self.ppk2_notes,
-                    &mut self.ppk2_dataset,
-                    &mut self.ppk2_import_error,
-                    &mut self.ppk2_window_selection,
-                    &mut self.ppk2_battery_mah,
-                    &self.saved_power_datasets,
-                    &mut on_save_ds,
-                    &mut on_load_saved,
-                    &mut on_delete_saved,
-                );
-                if on_save_ds {
-                    if let Some(ref ds) = self.ppk2_dataset {
-                        if let Ok(samples_json) = serde_json::to_string(&ds.samples) {
-                            let saved = SavedPowerDataset {
-                                id: uuid::Uuid::new_v4(),
-                                experiment_id: None,
-                                name: ds.name.clone(),
-                                device_name: ds.device_name.clone(),
-                                supply_voltage_v: ds.supply_voltage_v,
-                                notes: ds.notes.clone(),
-                                sample_count: ds.sample_count,
-                                average_current_ma: ds.average_current_ma,
-                                max_current_ma: ds.max_current_ma,
-                                min_current_ma: ds.min_current_ma,
-                                duration_sec: ds.duration_sec,
-                                total_charge_mah: ds.total_charge_mah,
-                                samples_json,
-                                saved_at: chrono::Utc::now(),
-                            };
-                            let _ = self.tx_worker.send(WorkerCommand::SavePowerDataset(saved));
-                        }
+
+            match self.navigation {
+                NavigationSection::Dashboard => {
+                    let (dash_packets, dash_events) = if self.is_simulation_mode {
+                        (self.packets.as_slice(), self.events.as_slice())
+                    } else {
+                        (
+                            self.hardware_packets.as_slice(),
+                            self.hardware_events.as_slice(),
+                        )
+                    };
+                    DashboardView::show(
+                        ui,
+                        &mut self.topology,
+                        &self.stats,
+                        dash_packets,
+                        dash_events,
+                        &self.active_transmissions,
+                        self.virtual_time_ms,
+                        self.playback == PlaybackState::Running,
+                        self.hardware_connected,
+                        self.secondary_hardware_connected,
+                        self.is_simulation_mode,
+                        self.sim_config.regional_band,
+                        self.sim_config.enforce_duty_cycle,
+                        self.hw_device_profile,
+                        &mut self.serial_port,
+                        &self.discovered_ports,
+                        &self.device_info,
+                        &self.secondary_device_info,
+                        &self.hardware_logs,
+                        &self.secondary_hardware_logs,
+                        self.hardware_error.as_deref(),
+                        self.ppk2_dataset.as_ref(),
+                        &mut self.metrics_time_range,
+                        &mut self.navigation,
+                        &mut on_run_toggle,
+                        &mut on_stop,
+                        &mut on_reset,
+                        &mut on_add_node,
+                        &mut on_remove_node,
+                        &mut on_configure,
+                        &mut on_export,
+                        &mut on_hw_connect_toggle,
+                        &mut on_hw_refresh_ports,
+                        &mut on_hw_query_info,
+                    );
+                }
+                NavigationSection::Topology => {
+                    if TopologyView::show(
+                        ui,
+                        &mut self.topology,
+                        &mut self.selected_node_id,
+                        &self.active_transmissions,
+                        self.virtual_time_ms,
+                    ) {
+                        topology_modified = true;
                     }
                 }
-                if let Some(load_id) = on_load_saved {
-                    if let Some(item) = self.saved_power_datasets.iter().find(|d| d.id == load_id) {
-                        match serde_json::from_str::<Vec<PowerSample>>(&item.samples_json) {
-                            Ok(samples) => {
-                                self.ppk2_device_name = item.device_name.clone();
-                                self.ppk2_supply_voltage_v = item.supply_voltage_v;
-                                self.ppk2_notes = item.notes.clone();
-                                self.ppk2_window_selection = None;
-                                self.ppk2_import_error = None;
-                                self.ppk2_dataset = Some(PPK2Dataset {
-                                    name: item.name.clone(),
-                                    device_name: item.device_name.clone(),
-                                    supply_voltage_v: item.supply_voltage_v,
-                                    notes: item.notes.clone(),
-                                    source: DataSource::ImportedMeasurement,
-                                    sample_count: item.sample_count,
-                                    average_current_ma: item.average_current_ma,
-                                    max_current_ma: item.max_current_ma,
-                                    min_current_ma: item.min_current_ma,
-                                    duration_sec: item.duration_sec,
-                                    total_charge_mah: item.total_charge_mah,
-                                    samples,
+                NavigationSection::Simulator => {
+                    let mut on_config_changed = false;
+                    let mut on_step_once = false;
+                    let mut on_reseed = false;
+                    let mut on_sim_batch = false;
+                    let mut on_switch_preset = None;
+                    let mut on_inject = None;
+
+                    SimulatorView::show(
+                        ui,
+                        &mut self.seed,
+                        &mut self.speed_factor,
+                        &mut self.sim_config,
+                        &mut self.playback,
+                        self.events.len(),
+                        self.packets.len(),
+                        &mut on_reset,
+                        &mut on_config_changed,
+                        &mut on_step_once,
+                        &mut on_reseed,
+                        &mut on_sim_batch,
+                        &mut self.batch_event_count,
+                        &mut self.topology,
+                        &mut on_switch_preset,
+                        &mut self.selected_inject_node_id,
+                        &mut self.inject_payload,
+                        &mut on_inject,
+                    );
+
+                    if on_config_changed {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::UpdateSimConfig(self.sim_config.clone()));
+                    }
+                    if let Some(is_mesh) = on_switch_preset {
+                        self.playback = PlaybackState::Paused;
+                        self.topology = if is_mesh {
+                            NetworkTopology::create_default_mesh()
+                        } else {
+                            NetworkTopology::create_default_star()
+                        };
+                        self.sim_config.mesh_routing_enabled = is_mesh;
+                        self.selected_node_id = None;
+                        self.selected_packet_id = None;
+                        self.selected_inject_node_id = self
+                            .topology
+                            .nodes
+                            .values()
+                            .find(|n| n.role == NodeRole::EndNode)
+                            .map(|n| n.id);
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::UpdateTopology(self.topology.clone()));
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::UpdateSimConfig(self.sim_config.clone()));
+                        let _ = self.tx_worker.send(WorkerCommand::Reset);
+                    }
+                    if on_step_once {
+                        self.playback = PlaybackState::Paused;
+                        let _ = self.tx_worker.send(WorkerCommand::Step);
+                    }
+                    if on_reseed {
+                        self.playback = PlaybackState::Paused;
+                        let _ = self.tx_worker.send(WorkerCommand::Reseed(self.seed));
+                    }
+                    if on_sim_batch {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::BatchRun(self.batch_event_count));
+                    }
+                    if let Some((node_id, payload)) = on_inject {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::InjectPacket(node_id, payload));
+                    }
+                }
+                NavigationSection::PacketAnalyzer => {
+                    let (active_packets, active_events, data_source) = if self.is_simulation_mode {
+                        (
+                            self.packets.as_slice(),
+                            self.events.as_slice(),
+                            DataSource::Simulation,
+                        )
+                    } else {
+                        (
+                            self.hardware_packets.as_slice(),
+                            self.hardware_events.as_slice(),
+                            DataSource::Hardware,
+                        )
+                    };
+                    AnalyzerView::show(
+                        ui,
+                        active_packets,
+                        active_events,
+                        &self.topology,
+                        self.virtual_time_ms,
+                        data_source,
+                        &mut self.filters,
+                        &mut self.selected_packet_id,
+                        &mut self.comm_test,
+                    );
+                }
+                NavigationSection::Experiments => {
+                    let mut on_load = None;
+                    let mut on_commit_save = false;
+                    let mut on_save_notes = None;
+                    ExperimentsView::show(
+                        ui,
+                        &self.experiments,
+                        &mut on_load,
+                        &mut self.save_dialog_open,
+                        &mut on_commit_save,
+                        &mut self.current_exp_name,
+                        &mut self.current_exp_desc,
+                        &mut self.editing_notes_id,
+                        &mut self.editing_notes_buf,
+                        &mut on_save_notes,
+                        &mut self.exp_compare_a,
+                        &mut self.exp_compare_b,
+                    );
+                    if on_commit_save {
+                        let (source, packets) = if self.is_simulation_mode {
+                            (DataSource::Simulation, None)
+                        } else {
+                            (DataSource::Hardware, Some(self.hardware_packets.clone()))
+                        };
+                        let _ = self.tx_worker.send(WorkerCommand::SaveExperiment {
+                            name: self.current_exp_name.clone(),
+                            description: self.current_exp_desc.clone(),
+                            seed: self.seed,
+                            source,
+                            packets,
+                        });
+                    }
+                    if let Some((id, notes)) = on_save_notes {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::UpdateExperimentNotes { id, notes });
+                    }
+                    if let Some(exp_id) = on_load {
+                        let _ = self.tx_worker.send(WorkerCommand::LoadExperiment(exp_id));
+                    }
+                }
+                NavigationSection::Hardware => {
+                    let mut on_hw2_connect_toggle = false;
+                    let mut on_hw2_send_cmd: Option<(String, bool)> = None;
+                    HardwareView::show(
+                        ui,
+                        self.hardware_connected,
+                        &mut self.serial_port,
+                        &mut self.baud_rate,
+                        &self.discovered_ports,
+                        &self.device_info,
+                        &mut self.hw_device_profile,
+                        &self.hardware_logs,
+                        &self.hardware_session,
+                        &mut self.hw_command_input,
+                        &mut self.hw_pending_confirmation,
+                        &mut self.hw_regional_band,
+                        &mut self.hw_antenna_verified,
+                        self.hardware_error.as_deref(),
+                        &mut on_hw_connect_toggle,
+                        &mut on_hw_refresh_ports,
+                        &mut on_hw_send_cmd,
+                        &mut on_hw_clear_logs,
+                        self.secondary_hardware_connected,
+                        &mut self.secondary_serial_port,
+                        &self.secondary_device_info,
+                        &self.secondary_hardware_logs,
+                        &self.secondary_hardware_session,
+                        self.secondary_hardware_error.as_deref(),
+                        &mut self.active_hw_node_target,
+                        &mut on_hw2_connect_toggle,
+                        &mut on_hw2_send_cmd,
+                    );
+                    if on_hw2_connect_toggle {
+                        if self.secondary_hardware_connected {
+                            let _ = self
+                                .tx_worker
+                                .send(WorkerCommand::DisconnectSecondaryHardware);
+                        } else {
+                            let _ = self
+                                .tx_worker
+                                .send(WorkerCommand::ConnectSecondaryHardware {
+                                    port: self.secondary_serial_port.clone(),
+                                    baud_rate: self.baud_rate,
                                 });
-                            }
-                            Err(e) => {
-                                self.ppk2_import_error =
-                                    Some(format!("Failed to decode saved samples: {}", e));
+                        }
+                    }
+                    if let Some((cmd, confirmed)) = on_hw2_send_cmd {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::SendSecondaryHardwareCommand {
+                                raw: cmd,
+                                confirmed,
+                            });
+                        self.hw_command_input.clear();
+                    }
+                }
+                NavigationSection::PowerAnalysis => {
+                    let mut on_save_ds = false;
+                    let mut on_load_saved = None;
+                    let mut on_delete_saved = None;
+                    PowerView::show(
+                        ui,
+                        &mut self.ppk2_csv_path,
+                        &mut self.ppk2_device_name,
+                        &mut self.ppk2_supply_voltage_v,
+                        &mut self.ppk2_notes,
+                        &mut self.ppk2_dataset,
+                        &mut self.ppk2_import_error,
+                        &mut self.ppk2_window_selection,
+                        &mut self.ppk2_battery_mah,
+                        &self.saved_power_datasets,
+                        &mut on_save_ds,
+                        &mut on_load_saved,
+                        &mut on_delete_saved,
+                    );
+                    if on_save_ds {
+                        if let Some(ref ds) = self.ppk2_dataset {
+                            if let Ok(samples_json) = serde_json::to_string(&ds.samples) {
+                                let saved = SavedPowerDataset {
+                                    id: uuid::Uuid::new_v4(),
+                                    experiment_id: None,
+                                    name: ds.name.clone(),
+                                    device_name: ds.device_name.clone(),
+                                    supply_voltage_v: ds.supply_voltage_v,
+                                    notes: ds.notes.clone(),
+                                    sample_count: ds.sample_count,
+                                    average_current_ma: ds.average_current_ma,
+                                    max_current_ma: ds.max_current_ma,
+                                    min_current_ma: ds.min_current_ma,
+                                    duration_sec: ds.duration_sec,
+                                    total_charge_mah: ds.total_charge_mah,
+                                    samples_json,
+                                    saved_at: chrono::Utc::now(),
+                                };
+                                let _ = self.tx_worker.send(WorkerCommand::SavePowerDataset(saved));
                             }
                         }
                     }
+                    if let Some(load_id) = on_load_saved {
+                        if let Some(item) =
+                            self.saved_power_datasets.iter().find(|d| d.id == load_id)
+                        {
+                            match serde_json::from_str::<Vec<PowerSample>>(&item.samples_json) {
+                                Ok(samples) => {
+                                    self.ppk2_device_name = item.device_name.clone();
+                                    self.ppk2_supply_voltage_v = item.supply_voltage_v;
+                                    self.ppk2_notes = item.notes.clone();
+                                    self.ppk2_window_selection = None;
+                                    self.ppk2_import_error = None;
+                                    self.ppk2_dataset = Some(PPK2Dataset {
+                                        name: item.name.clone(),
+                                        device_name: item.device_name.clone(),
+                                        supply_voltage_v: item.supply_voltage_v,
+                                        notes: item.notes.clone(),
+                                        source: DataSource::ImportedMeasurement,
+                                        sample_count: item.sample_count,
+                                        average_current_ma: item.average_current_ma,
+                                        max_current_ma: item.max_current_ma,
+                                        min_current_ma: item.min_current_ma,
+                                        duration_sec: item.duration_sec,
+                                        total_charge_mah: item.total_charge_mah,
+                                        samples,
+                                    });
+                                }
+                                Err(e) => {
+                                    self.ppk2_import_error =
+                                        Some(format!("Failed to decode saved samples: {}", e));
+                                }
+                            }
+                        }
+                    }
+                    if let Some(del_id) = on_delete_saved {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::DeletePowerDataset(del_id));
+                    }
                 }
-                if let Some(del_id) = on_delete_saved {
-                    let _ = self
-                        .tx_worker
-                        .send(WorkerCommand::DeletePowerDataset(del_id));
+                NavigationSection::Reports => {
+                    let mut on_csv = false;
+                    let mut on_json = false;
+                    let mut on_markdown = false;
+                    let active_packets = if self.is_simulation_mode {
+                        &self.packets
+                    } else {
+                        &self.hardware_packets
+                    };
+                    ReportsView::show(
+                        ui,
+                        self.is_simulation_mode,
+                        self.sim_config.regional_band,
+                        self.sim_config.enforce_duty_cycle,
+                        &self.stats,
+                        active_packets,
+                        &self.hardware_packets,
+                        &self.hardware_logs,
+                        self.ppk2_dataset.as_ref(),
+                        self.export_status.as_deref(),
+                        &mut on_csv,
+                        &mut on_json,
+                        &mut on_markdown,
+                    );
+                    if on_csv {
+                        self.export_session_csv();
+                    }
+                    if on_json {
+                        self.export_session_json();
+                    }
+                    if on_markdown {
+                        self.export_session_markdown();
+                    }
                 }
-            }
-            NavigationSection::Reports => {
-                let mut on_csv = false;
-                let mut on_json = false;
-                let mut on_markdown = false;
-                let active_packets = if self.is_simulation_mode {
-                    &self.packets
-                } else {
-                    &self.hardware_packets
-                };
-                ReportsView::show(
-                    ui,
-                    self.is_simulation_mode,
-                    self.sim_config.regional_band,
-                    self.sim_config.enforce_duty_cycle,
-                    &self.stats,
-                    active_packets,
-                    &self.hardware_packets,
-                    &self.hardware_logs,
-                    self.ppk2_dataset.as_ref(),
-                    self.export_status.as_deref(),
-                    &mut on_csv,
-                    &mut on_json,
-                    &mut on_markdown,
-                );
-                if on_csv {
-                    self.export_session_csv();
+                NavigationSection::Settings => {
+                    let mut on_theme_changed = false;
+                    let mut on_check_updates = false;
+                    SettingsView::show(
+                        ui,
+                        &self.db_path,
+                        &mut self.theme_mode,
+                        &mut on_theme_changed,
+                        &UpdateInfo {
+                            current_version: format!("v{}", env!("CARGO_PKG_VERSION")),
+                            latest_version: self.latest_github_version.clone().unwrap_or_default(),
+                            release_url: self.latest_release_url.clone().unwrap_or_default(),
+                            is_checking: self.update_check_in_flight,
+                            checked_once: self.update_checked_once,
+                            error: self.update_check_error.clone(),
+                        },
+                        &mut on_check_updates,
+                    );
+                    if on_theme_changed {
+                        Theme::set_mode(self.theme_mode);
+                        Theme::apply_to_ctx(ui.ctx());
+                        ui.ctx().request_repaint();
+                        if let Err(err) = paths::save_theme_mode(self.theme_mode) {
+                            self.last_worker_error = Some(err);
+                        }
+                    }
+                    if on_check_updates && !self.update_check_in_flight {
+                        self.update_check_in_flight = true;
+                        self.update_check_error = None;
+                        let _ = self.tx_worker.send(WorkerCommand::CheckForUpdates);
+                    }
                 }
-                if on_json {
-                    self.export_session_json();
-                }
-                if on_markdown {
-                    self.export_session_markdown();
-                }
-            }
-            NavigationSection::Settings => {
-                SettingsView::show(
-                    ui,
-                    &mut self.db_path,
-                    &UpdateInfo {
-                        current_version: env!("CARGO_PKG_VERSION").to_string(),
-                        latest_version: self.latest_github_version.clone().unwrap_or_default(),
-                        error: self.update_check_error.clone(),
-                    },
-                );
             }
         });
 

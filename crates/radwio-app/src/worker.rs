@@ -30,6 +30,7 @@ pub enum WorkerCommand {
         description: String,
         seed: u64,
         source: DataSource,
+        packets: Option<Vec<Packet>>,
     },
     LoadExperiment(Uuid),
     UpdateExperimentNotes {
@@ -65,6 +66,7 @@ pub enum WorkerCommand {
         regional_band: String,
         antenna_verified: bool,
     },
+    CheckForUpdates,
 }
 
 #[derive(Debug)]
@@ -105,6 +107,7 @@ pub enum WorkerResponse {
         error: Option<String>,
     },
     HardwareRxPackets(Vec<Packet>),
+    UpdateCheckResult(Result<Option<crate::updates::UpdateInfo>, String>),
     Error(String),
 }
 
@@ -1030,17 +1033,17 @@ impl SimulationWorker {
                         description,
                         seed,
                         source,
+                        packets,
                     } => {
+                        let packets_to_save = packets.as_deref().unwrap_or(&engine.packet_history);
                         let mut exp = Experiment::new(name, description, seed);
                         exp.source_type = source;
-                        exp.total_packets = engine.packet_history.len() as u64;
-                        exp.delivered_packets = engine
-                            .packet_history
+                        exp.total_packets = packets_to_save.len() as u64;
+                        exp.delivered_packets = packets_to_save
                             .iter()
                             .filter(|p| p.status == PacketStatus::Delivered)
                             .count() as u64;
-                        exp.lost_packets = engine
-                            .packet_history
+                        exp.lost_packets = packets_to_save
                             .iter()
                             .filter(|p| p.status == PacketStatus::Lost)
                             .count() as u64;
@@ -1052,8 +1055,20 @@ impl SimulationWorker {
                             )));
                             continue;
                         }
-                        let _ = repo.save_topology(&exp.id, &engine.topology);
-                        let _ = repo.save_packets(&exp.id, &engine.packet_history);
+                        if let Err(e) = repo.save_topology(&exp.id, &engine.topology) {
+                            let _ = tx_resp.send(WorkerResponse::Error(format!(
+                                "Failed to save topology: {:?}",
+                                e
+                            )));
+                            continue;
+                        }
+                        if let Err(e) = repo.save_packets(&exp.id, packets_to_save) {
+                            let _ = tx_resp.send(WorkerResponse::Error(format!(
+                                "Failed to save packets: {:?}",
+                                e
+                            )));
+                            continue;
+                        }
 
                         let _ = tx_resp.send(WorkerResponse::ExperimentSaved(exp));
                         if let Ok(list) = repo.list_experiments() {
@@ -1137,6 +1152,16 @@ impl SimulationWorker {
                         } else if let Ok(list) = repo.list_power_datasets() {
                             let _ = tx_resp.send(WorkerResponse::PowerDatasetsList(list));
                         }
+                    }
+                    WorkerCommand::CheckForUpdates => {
+                        let tx_upd = tx_resp.clone();
+                        thread::spawn(move || {
+                            let res = crate::updates::check_for_update(
+                                env!("CARGO_PKG_VERSION"),
+                                crate::updates::REPOSITORY,
+                            );
+                            let _ = tx_upd.send(WorkerResponse::UpdateCheckResult(res));
+                        });
                     }
                     hw_cmd @ (WorkerCommand::RefreshSerialPorts
                     | WorkerCommand::ConnectHardware { .. }

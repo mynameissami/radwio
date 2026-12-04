@@ -12,29 +12,14 @@ pub enum BadgeKind {
 
 impl BadgeKind {
     pub fn colors(&self) -> (Color32, Color32, Color32) {
+        let p = Theme::p();
         // Flat solid fills: (background, border, text)
         match self {
-            Self::Success => (
-                Color32::from_rgb(22, 60, 36),
-                Color32::from_rgb(34, 100, 58),
-                Theme::ACCENT_GREEN,
-            ),
-            Self::Warning => (
-                Color32::from_rgb(60, 48, 10),
-                Color32::from_rgb(100, 80, 16),
-                Theme::ACCENT_AMBER,
-            ),
-            Self::Error => (
-                Color32::from_rgb(60, 20, 20),
-                Color32::from_rgb(100, 40, 40),
-                Theme::ACCENT_RED,
-            ),
-            Self::Info => (
-                Color32::from_rgb(14, 50, 72),
-                Color32::from_rgb(26, 80, 110),
-                Theme::ACCENT_CYAN,
-            ),
-            Self::Neutral => (Theme::BG_CARD, Theme::BORDER_COLOR, Theme::TEXT_SECONDARY),
+            Self::Success => (p.status_ok_bg, p.status_ok_border, p.ok),
+            Self::Warning => (p.status_warn_bg, p.status_warn_border, p.warn),
+            Self::Error => (p.status_err_bg, p.status_err_border, p.err),
+            Self::Info => (p.status_accent_bg, p.status_accent_border, p.accent),
+            Self::Neutral => (p.bg_card, p.border, p.text_secondary),
         }
     }
 }

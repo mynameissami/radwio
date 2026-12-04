@@ -1,11 +1,12 @@
 use crate::theme::Theme;
-use egui::{Color32, Pos2, Rect, RichText, Ui, Vec2};
+use egui::{Pos2, Rect, RichText, Ui, Vec2};
 
 pub struct SignalMeter;
 
 impl SignalMeter {
     /// Renders a modern 4-bar RSSI signal icon with text value.
     pub fn show(ui: &mut Ui, rssi_dbm: Option<f32>, snr_db: Option<f32>) {
+        let p = Theme::p();
         ui.horizontal(|ui| {
             if let Some(rssi) = rssi_dbm {
                 let bar_count = if rssi >= -70.0 {
@@ -19,11 +20,11 @@ impl SignalMeter {
                 };
 
                 let active_color = if bar_count >= 3 {
-                    Theme::ACCENT_GREEN
+                    p.ok
                 } else if bar_count == 2 {
-                    Theme::ACCENT_AMBER
+                    p.warn
                 } else {
-                    Theme::ACCENT_RED
+                    p.err
                 };
 
                 // Draw 4 mini signal bars
@@ -41,7 +42,7 @@ impl SignalMeter {
                     let color = if i < bar_count {
                         active_color
                     } else {
-                        Color32::from_rgb(45, 55, 70)
+                        p.track_bg
                     };
                     painter.rect_filled(bar_rect, 0.0, color);
                 }
@@ -57,11 +58,11 @@ impl SignalMeter {
                     ui.label(
                         RichText::new(format!("({:+.1} dB)", snr))
                             .size(9.5)
-                            .color(Theme::TEXT_MUTED),
+                            .color(p.text_disabled),
                     );
                 }
             } else {
-                ui.label(RichText::new("—").size(11.0).color(Theme::TEXT_MUTED));
+                ui.label(RichText::new("—").size(11.0).color(p.text_disabled));
             }
         });
     }

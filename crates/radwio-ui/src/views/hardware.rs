@@ -3,7 +3,7 @@
 use crate::icons::Icons;
 use crate::theme::Theme;
 use crate::widgets::{card, primary_button, secondary_button, section_header, status_pill, Status};
-use egui::{Color32, CursorIcon, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
+use egui::{CursorIcon, Frame, Margin, RichText, ScrollArea, Stroke, Ui};
 use radwio_domain::wire::WireFrame;
 use radwio_hardware::{
     classify_wio_e5_command, detect_device_capabilities, detect_wio_nodes, CommandSafety,
@@ -520,7 +520,7 @@ impl HardwareView {
 
                             ui.add_space(6.0);
                             Frame::new()
-                                .fill(Color32::from_rgb(38, 28, 12))
+                                .fill(p.status_warn_bg)
                                 .stroke(Stroke::new(1.0, p.warn))
                                 .corner_radius(6)
                                 .inner_margin(Margin::same(10))

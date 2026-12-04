@@ -5,9 +5,7 @@ use crate::widgets::{
     card, primary_button, provenance_badge, secondary_button, section_header, stat_tile,
     status_pill, Provenance, Status,
 };
-use egui::{
-    Color32, CursorIcon, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Stroke, Ui, Vec2,
-};
+use egui::{CursorIcon, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Stroke, Ui, Vec2};
 use radwio_import::PPK2Dataset;
 use radwio_storage::SavedPowerDataset;
 use uuid::Uuid;
@@ -282,7 +280,7 @@ impl PowerView {
                                 painter.rect_filled(
                                     sel_rect,
                                     0.0,
-                                    Color32::from_rgba_unmultiplied(47, 129, 247, 45),
+                                    p.chart_selection_bg,
                                 );
                                 painter.line_segment(
                                     [Pos2::new(x0, rect.top()), Pos2::new(x0, rect.bottom())],

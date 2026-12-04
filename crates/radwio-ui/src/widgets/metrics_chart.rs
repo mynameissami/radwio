@@ -23,42 +23,17 @@ impl PerformanceMetricsChart {
             .corner_radius(10)
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
-                ui.set_min_height(238.0);
-                let range_pills = |ui: &mut Ui, selected_range: &mut usize| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    let ranges = ["24h", "6h", "1h", "15m", "5m", "1m"];
-                    let rev_idx = [5, 4, 3, 2, 1, 0];
-                    for (label, &idx) in ranges.iter().zip(rev_idx.iter()) {
-                        let is_sel = *selected_range == idx;
-                        let (bg, border, fg) = if is_sel {
-                            (p.bg_selected, p.text_primary, p.text_primary)
-                        } else {
-                            (p.bg_raised, p.border, p.text_secondary)
-                        };
+                ui.set_min_height(220.0);
 
-                        let resp = ui
-                            .add(
-                                egui::Button::new(RichText::new(*label).size(10.0).color(fg))
-                                    .fill(bg)
-                                    .stroke(Stroke::new(1.0, border))
-                                    .corner_radius(4)
-                                    .min_size(Vec2::new(22.0, 18.0)),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-
-                        if resp.clicked() {
-                            *selected_range = idx;
-                        }
-                    }
-                };
-
-                // Header row: keep title and range pills on one row down to 330px; wrap cleanly in an explicit horizontal row if narrower
+                // Header row: require 370px for 1-row side-by-side title and range pills; wrap cleanly to 2 rows if narrower so title never underlaps buttons
                 let title = if is_simulation_mode {
                     "Performance Metrics"
                 } else {
                     "Hardware I/O Telemetry"
                 };
-                if ui.available_width() >= 330.0 {
+
+                let avail_w = ui.available_width();
+                if avail_w >= 370.0 {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(title)
@@ -67,20 +42,72 @@ impl PerformanceMetricsChart {
                                 .color(p.text_primary),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            range_pills(ui, selected_range);
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            let ranges = ["24h", "6h", "1h", "15m", "5m", "1m"];
+                            let rev_idx = [5, 4, 3, 2, 1, 0];
+                            for (label, &idx) in ranges.iter().zip(rev_idx.iter()) {
+                                let is_sel = *selected_range == idx;
+                                let (bg, border, fg) = if is_sel {
+                                    (p.bg_selected, p.text_primary, p.text_primary)
+                                } else {
+                                    (p.bg_raised, p.border, p.text_secondary)
+                                };
+
+                                let resp = ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(*label).size(10.0).color(fg),
+                                        )
+                                        .fill(bg)
+                                        .stroke(Stroke::new(1.0, border))
+                                        .corner_radius(4)
+                                        .min_size(Vec2::new(22.0, 18.0)),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+                                if resp.clicked() {
+                                    *selected_range = idx;
+                                }
+                            }
                         });
                     });
                 } else {
-                    ui.label(
-                        RichText::new(title)
-                            .size(14.0)
-                            .strong()
-                            .color(p.text_primary),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            range_pills(ui, selected_range);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(title)
+                                .size(14.0)
+                                .strong()
+                                .color(p.text_primary),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            let ranges = ["1m", "5m", "15m", "1h", "6h", "24h"];
+                            let fwd_idx = [0, 1, 2, 3, 4, 5];
+                            for (label, &idx) in ranges.iter().zip(fwd_idx.iter()) {
+                                let is_sel = *selected_range == idx;
+                                let (bg, border, fg) = if is_sel {
+                                    (p.bg_selected, p.text_primary, p.text_primary)
+                                } else {
+                                    (p.bg_raised, p.border, p.text_secondary)
+                                };
+
+                                let resp = ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(*label).size(10.0).color(fg),
+                                        )
+                                        .fill(bg)
+                                        .stroke(Stroke::new(1.0, border))
+                                        .corner_radius(4)
+                                        .min_size(Vec2::new(22.0, 18.0)),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+                                if resp.clicked() {
+                                    *selected_range = idx;
+                                }
+                            }
                         });
                     });
                 }
@@ -132,7 +159,7 @@ impl PerformanceMetricsChart {
 
                 ui.add_space(6.0);
 
-                let chart_h = 152.0;
+                let chart_h = if avail_w >= 370.0 { 152.0 } else { 132.0 };
                 let (rect, _) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), chart_h),
                     egui::Sense::hover(),
@@ -173,7 +200,7 @@ impl PerformanceMetricsChart {
                             Pos2::new(plot_rect.left(), y),
                             Pos2::new(plot_rect.right(), y),
                         ],
-                        Stroke::new(1.0, Color32::from_rgb(20, 28, 48)),
+                        Stroke::new(1.0, p.chart_grid),
                     );
                     painter.text(
                         Pos2::new(rect.left() + 2.0, y - 5.0),
@@ -329,9 +356,10 @@ impl PerformanceMetricsChart {
             painter.line_segment([points[i], points[i + 1]], Stroke::new(1.8, color));
         }
 
+        let core_color = Theme::p().chart_point_core;
         for &pt in &points {
             painter.circle_filled(pt, 3.0, color);
-            painter.circle_filled(pt, 1.2, Color32::WHITE);
+            painter.circle_filled(pt, 1.2, core_color);
         }
     }
 }

@@ -1,7 +1,40 @@
 use egui::{Color32, CornerRadius, FontId, Shadow, Stroke, Style, TextStyle, Visuals};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    pub fn from_str_lossy(raw: &str) -> Self {
+        if raw.trim().eq_ignore_ascii_case("light") {
+            Self::Light
+        } else {
+            Self::Dark
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark Instrument",
+            Self::Light => "Light Daylight",
+        }
+    }
+}
+
+static ACTIVE_THEME: AtomicU8 = AtomicU8::new(0);
 
 // ─── Palette ────────────────────────────────────────────────────────────────
-// Vibrant cyber-engineering dark glowing palette matching the reference UI.
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     // Surfaces
@@ -25,21 +58,42 @@ pub struct Palette {
     pub text_disabled: Color32,
 
     // Core Accents
-    pub accent: Color32,        // Electric cyan (#00E5FF)
-    pub accent_blue: Color32,   // Electric vibrant blue (#1E6BFF)
-    pub accent_green: Color32,  // Emerald green (#00E676)
-    pub accent_orange: Color32, // Vibrant amber/orange (#FF9100)
-    pub accent_purple: Color32, // Vibrant purple (#B388FF)
-    pub accent_red: Color32,    // Error red (#FF5252)
+    pub accent: Color32,
+    pub accent_blue: Color32,
+    pub accent_green: Color32,
+    pub accent_orange: Color32,
+    pub accent_purple: Color32,
+    pub accent_red: Color32,
 
     // Status helpers
     pub ok: Color32,
     pub warn: Color32,
     pub err: Color32,
+
+    // Semantic surface, chart, and canvas tokens
+    pub status_ok_bg: Color32,
+    pub status_ok_border: Color32,
+    pub status_warn_bg: Color32,
+    pub status_warn_border: Color32,
+    pub status_err_bg: Color32,
+    pub status_err_border: Color32,
+    pub status_accent_bg: Color32,
+    pub status_accent_border: Color32,
+    pub chart_grid: Color32,
+    pub chart_point_core: Color32,
+    pub chart_selection_bg: Color32,
+    pub track_bg: Color32,
+    pub canvas_dot: Color32,
+    pub node_gateway_bg: Color32,
+    pub node_gateway_ring: Color32,
+    pub node_relay_bg: Color32,
+    pub node_sleeping_bg: Color32,
+    pub cta_hover_bg: Color32,
+    pub cta_pressed_bg: Color32,
 }
 
 impl Palette {
-    pub const fn default_cyber_dark() -> Self {
+    pub fn default_cyber_dark() -> Self {
         Self {
             // Pure OLED / Obsidian Dark Black surfaces
             bg_base: Color32::from_rgb(5, 5, 7),      // #050507
@@ -70,17 +124,112 @@ impl Palette {
             ok: Color32::from_rgb(0, 230, 118),
             warn: Color32::from_rgb(255, 145, 0),
             err: Color32::from_rgb(255, 82, 82),
+
+            status_ok_bg: Color32::from_rgb(10, 42, 24),
+            status_ok_border: Color32::from_rgb(34, 100, 58),
+            status_warn_bg: Color32::from_rgb(48, 36, 10),
+            status_warn_border: Color32::from_rgb(100, 80, 16),
+            status_err_bg: Color32::from_rgb(48, 18, 18),
+            status_err_border: Color32::from_rgb(100, 40, 40),
+            status_accent_bg: Color32::from_rgb(10, 44, 56),
+            status_accent_border: Color32::from_rgb(26, 80, 110),
+            chart_grid: Color32::from_rgb(20, 28, 48),
+            chart_point_core: Color32::WHITE,
+            chart_selection_bg: Color32::from_rgba_unmultiplied(47, 129, 247, 45),
+            track_bg: Color32::from_rgb(26, 33, 46),
+            canvas_dot: Color32::from_rgb(28, 36, 50),
+            node_gateway_bg: Color32::from_rgb(10, 36, 50),
+            node_gateway_ring: Color32::from_rgb(0, 90, 110),
+            node_relay_bg: Color32::from_rgb(18, 28, 42),
+            node_sleeping_bg: Color32::from_rgb(40, 34, 12),
+            cta_hover_bg: Color32::WHITE,
+            cta_pressed_bg: Color32::from_rgb(200, 205, 214),
+        }
+    }
+
+    pub fn default_light() -> Self {
+        Self {
+            // Vibrant daylight surfaces — off-white cards with cool tint, not pure white
+            bg_base: Color32::from_rgb(232, 240, 255), // #E8F0FF soft sky tint
+            bg_panel: Color32::from_rgb(224, 234, 252), // #E0EAFC panel tint
+            bg_raised: Color32::from_rgb(215, 228, 250), // #D7E4FA raised surface
+            bg_card: Color32::from_rgb(255, 255, 255), // #FFFFFF crisp card white (deliberately bright for readability)
+            bg_card_header: Color32::from_rgb(243, 248, 255), // #F3F8FF card header
+            bg_hover: Color32::from_rgb(223, 236, 255), // #DFFCFF hover tint
+            bg_selected: Color32::from_rgb(200, 224, 255), // #C8E0FF selected state
+
+            border: Color32::from_rgb(176, 194, 232), // #B0C2E8 subtle border
+            border_subtle: Color32::from_rgb(200, 215, 245), // #C8D7F5 subtle divider
+            border_bright: Color32::from_rgb(30, 110, 240), // #1E6EFC vivid cobalt accent
+            border_glow: Color32::from_rgb(10, 150, 220), // #0696DC bright sky accent
+
+            text_primary: Color32::from_rgb(10, 22, 45), // #0A162D high-contrast primary
+            text_secondary: Color32::from_rgb(40, 55, 80), // #283750 secondary text
+            text_disabled: Color32::from_rgb(80, 95, 120), // #505F78 disabled state
+
+            // Vibrant & colorful accents calibrated for Light Mode — saturated engineering palette
+            accent: Color32::from_rgb(0, 180, 220), // #00B4DC vibrant electric turquoise
+            accent_blue: Color32::from_rgb(28, 120, 240), // #1C78F0 bright cobalt blue
+            accent_green: Color32::from_rgb(5, 200, 120), // #05C878 vivid emerald green
+            accent_orange: Color32::from_rgb(251, 132, 32), // #FB8420 vivid tangerine-orange
+            accent_purple: Color32::from_rgb(147, 95, 240), // #935FF6 rich violet purple
+            accent_red: Color32::from_rgb(244, 57, 65), // #F43941 bright crimson red
+
+            ok: Color32::from_rgb(5, 180, 106), // #05B46A status ok green
+            warn: Color32::from_rgb(242, 118, 26), // #FA761C status warn amber
+            err: Color32::from_rgb(244, 57, 65), // #F43941 status err crimson
+
+            status_ok_bg: Color32::from_rgb(225, 255, 235), // #E1FFF5 light ok green bg
+            status_ok_border: Color32::from_rgb(50, 220, 140), // #32DCD4 ok border
+            status_warn_bg: Color32::from_rgb(255, 247, 225), // #FFF7E1 light warn amber bg
+            status_warn_border: Color32::from_rgb(251, 180, 60), // #FBA43C warn border
+            status_err_bg: Color32::from_rgb(255, 230, 230), // #FFE6E2 light err bg
+            status_err_border: Color32::from_rgb(240, 80, 80), // #F05050 err border
+            status_accent_bg: Color32::from_rgb(210, 245, 255), // #D6F5FF accent bg
+            status_accent_border: Color32::from_rgb(30, 160, 220), // #1EB0DC accent border
+            chart_grid: Color32::from_rgb(194, 220, 247),   // #C2D8F7 chart grid lines
+            chart_point_core: Color32::WHITE,
+            chart_selection_bg: Color32::from_rgba_unmultiplied(28, 120, 240, 52), // #1C78F2 selection
+            track_bg: Color32::from_rgb(225, 238, 250), // #E7EEFA track background
+            canvas_dot: Color32::from_rgb(158, 190, 235), // #9EBEE3 canvas dots
+            node_gateway_bg: Color32::from_rgb(200, 235, 255), // #C8E9FF gateway bg
+            node_gateway_ring: Color32::from_rgb(18, 170, 225), // #12AAE1 gateway ring
+            node_relay_bg: Color32::from_rgb(230, 238, 255), // #E6EEFF relay bg
+            node_sleeping_bg: Color32::from_rgb(255, 250, 225), // #FFF AFAF sleeping bg
+            cta_hover_bg: Color32::from_rgb(38, 140, 220), // #268CFC hover CTA
+            cta_pressed_bg: Color32::from_rgb(28, 110, 200), // #1C6ECC pressed CTA
         }
     }
 }
 
 pub fn palette() -> Palette {
-    Palette::default_cyber_dark()
+    match Theme::mode() {
+        ThemeMode::Dark => Palette::default_cyber_dark(),
+        ThemeMode::Light => Palette::default_light(),
+    }
 }
 
 pub struct Theme;
 
 impl Theme {
+    #[inline]
+    pub fn mode() -> ThemeMode {
+        if ACTIVE_THEME.load(Ordering::Relaxed) == 1 {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        }
+    }
+
+    #[inline]
+    pub fn set_mode(mode: ThemeMode) {
+        let code = match mode {
+            ThemeMode::Dark => 0,
+            ThemeMode::Light => 1,
+        };
+        ACTIVE_THEME.store(code, Ordering::Relaxed);
+    }
+
     #[inline]
     pub fn p() -> Palette {
         palette()
@@ -160,25 +309,21 @@ impl Theme {
         palette().text_disabled
     }
 
-    // Legacy compat constants aligned to OLED Dark Black
-    pub const BG_VOID: Color32 = Color32::from_rgb(5, 5, 7);
-    pub const BG_PANEL: Color32 = Color32::from_rgb(9, 10, 12);
-    pub const BG_CARD: Color32 = Color32::from_rgb(12, 13, 16);
-    pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(28, 31, 38);
-    pub const ACCENT_CYAN: Color32 = Color32::from_rgb(0, 229, 255);
-    pub const ACCENT_BLUE: Color32 = Color32::from_rgb(59, 130, 246);
-    pub const ACCENT_GREEN: Color32 = Color32::from_rgb(0, 230, 118);
-    pub const ACCENT_AMBER: Color32 = Color32::from_rgb(255, 145, 0);
-    pub const ACCENT_RED: Color32 = Color32::from_rgb(255, 82, 82);
-    pub const ACCENT_PURPLE: Color32 = Color32::from_rgb(179, 136, 255);
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(242, 244, 248);
-    pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(162, 170, 184);
-    pub const TEXT_MUTED: Color32 = Color32::from_rgb(115, 122, 138);
-    pub const BORDER_COLOR: Color32 = Color32::from_rgb(34, 37, 45);
-    pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(22, 24, 30);
-
-    pub fn setup_fonts(ctx: &egui::Context) {
+    pub fn build_font_definitions() -> egui::FontDefinitions {
         let mut fonts = egui::FontDefinitions::default();
+
+        // Bundle Lexend-Regular directly so it serves as the primary UI font portably.
+        const LEXEND_BYTES: &[u8] = include_bytes!("../assets/fonts/Lexend-Regular.ttf");
+        fonts.font_data.insert(
+            "Lexend-Regular".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_static(LEXEND_BYTES)),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "Lexend-Regular".to_owned());
+
         let font_candidates = [
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/dejavu/DejaVuSans.ttf",
@@ -210,7 +355,11 @@ impl Theme {
                     .push(name.to_owned());
             }
         }
-        ctx.set_fonts(fonts);
+        fonts
+    }
+
+    pub fn setup_fonts(ctx: &egui::Context) {
+        ctx.set_fonts(Self::build_font_definitions());
     }
 
     pub fn apply_to_ctx(ctx: &egui::Context) {
@@ -243,7 +392,11 @@ impl Theme {
         style.spacing.indent = 14.0;
 
         // Visuals
-        let mut v = Visuals::dark();
+        let mode = Self::mode();
+        let mut v = match mode {
+            ThemeMode::Dark => Visuals::dark(),
+            ThemeMode::Light => Visuals::light(),
+        };
         v.window_fill = p.bg_base;
         v.panel_fill = p.bg_panel;
         v.faint_bg_color = p.bg_card;
@@ -272,14 +425,14 @@ impl Theme {
         v.widgets.hovered.bg_fill = p.bg_hover;
         v.widgets.hovered.weak_bg_fill = p.bg_hover;
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.border_bright);
-        v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.0, p.text_primary);
         v.widgets.hovered.corner_radius = r8;
 
         // active
         v.widgets.active.bg_fill = p.bg_selected;
         v.widgets.active.weak_bg_fill = p.bg_selected;
         v.widgets.active.bg_stroke = Stroke::new(1.0, p.text_primary);
-        v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        v.widgets.active.fg_stroke = Stroke::new(1.0, p.text_primary);
         v.widgets.active.corner_radius = r8;
 
         // open
@@ -293,10 +446,19 @@ impl Theme {
         v.selection.bg_fill = p.bg_selected;
         v.selection.stroke = Stroke::new(1.0, p.border_bright);
 
-        v.hyperlink_color = p.text_primary;
+        v.hyperlink_color = p.accent_blue;
         v.slider_trailing_fill = true;
 
         style.visuals = v;
-        ctx.set_style_of(egui::Theme::Dark, style);
+        match mode {
+            ThemeMode::Dark => {
+                ctx.set_style_of(egui::Theme::Dark, style);
+                ctx.set_theme(egui::ThemePreference::Dark);
+            }
+            ThemeMode::Light => {
+                ctx.set_style_of(egui::Theme::Light, style);
+                ctx.set_theme(egui::ThemePreference::Light);
+            }
+        }
     }
 }

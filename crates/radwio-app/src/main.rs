@@ -24,6 +24,10 @@ fn main() -> eframe::Result<()> {
     let db_path = paths::default_db_path();
     tracing::info!("Using database at {}", db_path);
 
+    let initial_theme = paths::load_theme_mode();
+    radwio_ui::theme::Theme::set_mode(initial_theme);
+    tracing::info!("Loaded theme preference: {}", initial_theme.label());
+
     // Setup worker thread channels
     let (tx_worker, rx_worker_cmd) = unbounded();
     let (tx_resp, rx_worker_resp) = unbounded();
