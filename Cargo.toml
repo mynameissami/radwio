@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.30.0"
+version = "0.30.1"
 edition = "2021"
 authors = ["radwio Contributors"]
 license = "AGPL-3.0-only"
@@ -30,7 +30,7 @@ crossbeam-channel = "0.5"
 rand = "0.8"
 rand_chacha = "0.3"
 rusqlite = { version = "0.40", features = ["bundled"] }
-minreq = "2.0"
+minreq = { version = "2.0", features = ["https-rustls"] }
 # Linux-only windowing backends are enabled per-target in radwio-app/Cargo.toml.
 eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow"] }
 egui = "0.36.2"
