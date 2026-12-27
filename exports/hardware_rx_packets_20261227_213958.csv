@@ -1,0 +1,2 @@
+id,seq,created_ms,src,dst,hop_count,status,source,rssi_dbm,snr_db,payload
+f8a2f4a1,1,1798389481760,1,2,1,Delivered,Hardware,-11.0,12.0,"hallo"

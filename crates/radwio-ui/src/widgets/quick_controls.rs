@@ -29,6 +29,7 @@ impl QuickControlsGrid {
             .corner_radius(10)
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
+                ui.set_min_height(260.0);
                 ui.label(
                     RichText::new("Quick Controls")
                         .size(14.0)
@@ -40,10 +41,10 @@ impl QuickControlsGrid {
                 let tile_h = 54.0;
 
                 if is_simulation_mode {
-                    // Row 1: Run/Pause Simulation | Stop | Reset
+                    // Match hardware-mode styling: compact, wrapping 3-column tiles.
                     let spacing = 8.0;
                     let avail = ui.available_width().max(120.0);
-                    let col_w = ((avail - 2.0 * spacing) / 3.0).max(80.0);
+                    let col_w = ((avail - 2.0 * spacing) / 3.0).max(90.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = spacing;
                         ui.spacing_mut().item_spacing.y = spacing;
@@ -82,22 +83,10 @@ impl QuickControlsGrid {
                             on_secondary_2,
                             col_w,
                         );
-                    });
 
-                    ui.add_space(6.0);
-
-                    // Row 2: Add Node | Remove Node | Configure | Export
-                    let avail2 = ui.available_width().max(120.0);
-                    let col_w4 = if avail2 < 420.0 {
-                        ((avail2 - spacing) / 2.0).max(90.0)
-                    } else {
-                        ((avail2 - 3.0 * spacing) / 4.0).max(80.0)
-                    };
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = spacing;
-                        ui.spacing_mut().item_spacing.y = spacing;
+                        ui.add_space(0.0); // keep wrapping behavior predictable
                         Self::tile(
-                            ui, tile_h, "plus", "Add Node", false, true, on_tile_4, col_w4,
+                            ui, tile_h, "plus", "Add Node", false, true, on_tile_4, col_w,
                         );
                         Self::tile(
                             ui,
@@ -107,7 +96,7 @@ impl QuickControlsGrid {
                             false,
                             true,
                             on_tile_5,
-                            col_w4,
+                            col_w,
                         );
                         Self::tile(
                             ui,
@@ -117,10 +106,11 @@ impl QuickControlsGrid {
                             false,
                             true,
                             on_tile_6,
-                            col_w4,
+                            col_w,
                         );
+
                         Self::tile(
-                            ui, tile_h, "download", "Export", false, true, on_export, col_w4,
+                            ui, tile_h, "download", "Export", false, true, on_export, col_w,
                         );
                     });
                 } else {

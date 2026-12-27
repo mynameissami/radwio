@@ -7,3 +7,4 @@ pub mod reports;
 pub mod settings;
 pub mod simulator;
 pub mod topology;
+pub mod topology_canvas;

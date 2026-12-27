@@ -2,7 +2,7 @@ use crate::paths;
 use chrono::Local;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui::{self, RichText};
-use radwio_analytics::{NetworkAnalytics, PacketStats, PingSample};
+use radwio_analytics::{LinkAnalyticsSnapshot, NetworkAnalytics, PacketStats, PingSample};
 use radwio_domain::prelude::*;
 use radwio_hardware::{
     DeviceProfile, HardwareLogEntry, HardwareSessionLog, SerialPortInfo, WioE5DeviceInfo,
@@ -87,6 +87,7 @@ pub struct RadwioApp {
     pub is_simulation_mode: bool,
     pub show_left_panel: bool,
     pub show_right_panel: bool,
+    pub show_bottom_panel: bool,
     pub metrics_time_range: usize,
 
     // Timing
@@ -94,8 +95,14 @@ pub struct RadwioApp {
     pub virtual_time_ms: u64,
     pub accumulated_advance_ms: f64,
 
-    // Core Simulation Domain Data
+    // Core Simulation Domain Data & Separated Hardware Topology
     pub topology: NetworkTopology,
+    pub hw_topology: NetworkTopology,
+    pub topo_state: TopologyUiState,
+    pub bottom_state: BottomPanelState,
+    pub saved_layouts: Vec<SavedTopologyLayout>,
+    pub experiment_topologies: HashMap<uuid::Uuid, NetworkTopology>,
+    pub registered_devices: Vec<RegisteredHardwareDevice>,
     pub sim_config: SimulationConfig,
     pub active_transmissions: HashMap<PacketId, Packet>,
     pub packets: Vec<Packet>,
@@ -196,6 +203,8 @@ impl RadwioApp {
         db_path: String,
     ) -> Self {
         let topology = NetworkTopology::create_default_star();
+        let mut hw_topology = NetworkTopology::new(NodeId(1));
+        hw_topology.name = "Physical Hardware Topology".to_string();
         Self {
             navigation: NavigationSection::Dashboard,
             bottom_tab: BottomTab::PacketLog,
@@ -204,11 +213,18 @@ impl RadwioApp {
             is_simulation_mode: true,
             show_left_panel: true,
             show_right_panel: true,
+            show_bottom_panel: true,
             metrics_time_range: 0,
             last_frame_time: Instant::now(),
             virtual_time_ms: 0,
             accumulated_advance_ms: 0.0,
             topology,
+            hw_topology,
+            topo_state: TopologyUiState::default(),
+            bottom_state: BottomPanelState::default(),
+            saved_layouts: Vec::new(),
+            experiment_topologies: HashMap::new(),
+            registered_devices: Vec::new(),
             sim_config: SimulationConfig::default(),
             active_transmissions: HashMap::new(),
             packets: Vec::new(),
@@ -308,6 +324,13 @@ impl RadwioApp {
                     }
                     if self.is_simulation_mode {
                         self.stats = PacketStats::compute_from_packets(&self.packets);
+                        if self
+                            .sim_config
+                            .sim_duration_limit_ms
+                            .is_some_and(|lim| virtual_time_ms >= lim)
+                        {
+                            self.playback = PlaybackState::Paused;
+                        }
                     }
                 }
                 WorkerResponse::BatchDone {
@@ -321,6 +344,13 @@ impl RadwioApp {
                     );
                     if self.is_simulation_mode {
                         self.stats = PacketStats::compute_from_packets(&self.packets);
+                        if self
+                            .sim_config
+                            .sim_duration_limit_ms
+                            .is_some_and(|lim| virtual_time_ms >= lim)
+                        {
+                            self.playback = PlaybackState::Paused;
+                        }
                     }
                 }
                 WorkerResponse::ExperimentSaved(_exp) => {
@@ -417,11 +447,54 @@ impl RadwioApp {
                             snr_db: pk.snr_db.unwrap_or(0.0),
                             timestamp_ms: pk.created_at_ms,
                         });
+                        if let Some(src_n) = self.hw_topology.get_node_mut(pk.header.source_id) {
+                            src_n.packets_sent += 1;
+                            if let Some(ref mut hb) = src_n.hardware_binding {
+                                hb.link_observed = true;
+                            }
+                        }
+                        if let Some(dst_n) = self.hw_topology.get_node_mut(pk.header.destination_id)
+                        {
+                            dst_n.packets_received += 1;
+                            if let Some(ref mut hb) = dst_n.hardware_binding {
+                                hb.link_observed = true;
+                            }
+                        }
+                        if self.hw_topology.get_node(pk.header.source_id).is_some()
+                            && self
+                                .hw_topology
+                                .get_node(pk.header.destination_id)
+                                .is_some()
+                        {
+                            self.hw_topology.add_configured_link(
+                                pk.header.source_id,
+                                pk.header.destination_id,
+                                LinkDirection::Unidirectional,
+                                LinkRelationship::Observed,
+                            );
+                            if let Some(link) = self.hw_topology.links.iter_mut().find(|l| {
+                                l.source == pk.header.source_id
+                                    && l.destination == pk.header.destination_id
+                            }) {
+                                link.relationship = LinkRelationship::Observed;
+                                link.active = true;
+                            }
+                        }
                     }
                     self.hardware_packets.extend(pkts);
                     if !self.is_simulation_mode {
                         self.stats = PacketStats::compute_from_packets(&self.hardware_packets);
                     }
+                }
+                WorkerResponse::TopologyLayoutsList(list) => {
+                    self.saved_layouts = list;
+                }
+                WorkerResponse::ExperimentTopologies(map) => {
+                    self.experiment_topologies = map;
+                }
+                WorkerResponse::RegisteredDevicesList(list) => {
+                    self.registered_devices = list;
+                    self.rebuild_hardware_topology();
                 }
                 WorkerResponse::UpdateCheckResult(res) => {
                     self.update_check_in_flight = false;
@@ -904,43 +977,337 @@ impl RadwioApp {
     }
 
     fn rebuild_hardware_topology(&mut self) {
-        match (self.hardware_connected, self.secondary_hardware_connected) {
-            (true, true) => {
-                let mut topo = NetworkTopology::new(NodeId(1));
-                topo.nodes.insert(
-                    NodeId(1),
-                    Node::new_gateway(1, "Wio-Node-1", (240.0, 250.0)),
-                );
-                topo.nodes.insert(
-                    NodeId(2),
-                    Node::new_end_node(2, "Wio-Node-2", (460.0, 250.0)),
-                );
-                topo.is_mesh = false;
-                topo.rebuild_links();
-                self.topology = topo;
+        let mut topo = NetworkTopology::new(NodeId(1));
+        topo.name = "Physical Hardware Topology".to_string();
+        topo.is_mesh = false;
+
+        // Preserve any existing user-configured canvas positions, notes, groups, and physical deployment data
+        let prev_nodes = self.hw_topology.nodes.clone();
+        let prev_links = self.hw_topology.links.clone();
+        topo.visual_config = self.hw_topology.visual_config.clone();
+
+        let make_binding = |port: &str,
+                            connected: bool,
+                            info: &WioE5DeviceInfo,
+                            dev_id: Option<uuid::Uuid>,
+                            existing_observed: bool|
+         -> HardwareNodeBinding {
+            let caps = if info.capabilities.supports_raw_lora_test {
+                "AT+TEST + LoRaWAN"
+            } else if info.capabilities.supports_lorawan_at {
+                "LoRaWAN AT only"
+            } else {
+                "Unknown"
+            };
+            HardwareNodeBinding {
+                device_record_id: dev_id,
+                port_path: port.to_string(),
+                profile_label: info.profile.label().to_string(),
+                firmware: info.firmware.clone(),
+                dev_addr: info.dev_addr.clone(),
+                dev_eui: info.dev_eui.clone(),
+                connection_state_label: if connected {
+                    info.connection_state.label().to_string()
+                } else {
+                    "Disconnected".to_string()
+                },
+                capabilities_summary: caps.to_string(),
+                operating_mode: info.mode.clone(),
+                regional_band: info.region.clone(),
+                supports_raw_lora: Some(info.capabilities.supports_raw_lora_test),
+                supports_lorawan: Some(info.capabilities.supports_lorawan_at),
+                battery_mv: None,
+                last_activity_label: None,
+                link_observed: existing_observed,
             }
-            (true, false) => {
-                let mut topo = NetworkTopology::new(NodeId(1));
-                topo.nodes.insert(
-                    NodeId(1),
-                    Node::new_end_node(1, "Wio-Node-1", (350.0, 250.0)),
-                );
-                topo.is_mesh = false;
-                self.topology = topo;
+        };
+
+        let mut next_id = 1u32;
+        let mut gw_assigned = false;
+
+        // 1. Registered devices (persisted in SQLite, separate from transient canvas coordinates)
+        for dev in &self.registered_devices {
+            if !dev.in_topology {
+                continue;
             }
-            (false, true) => {
-                let mut topo = NetworkTopology::new(NodeId(2));
-                topo.nodes.insert(
-                    NodeId(2),
-                    Node::new_end_node(2, "Wio-Node-2", (350.0, 250.0)),
-                );
-                topo.is_mesh = false;
-                self.topology = topo;
+            let nid = dev.assigned_node_id.unwrap_or_else(|| {
+                let id = NodeId(next_id);
+                next_id += 1;
+                id
+            });
+            next_id = next_id.max(nid.0 + 1);
+
+            let prev = prev_nodes.get(&nid);
+            let pos = prev.map(|p| p.position).unwrap_or_else(|| {
+                let idx = topo.nodes.len() as f32;
+                if dev.logical_role == NodeRole::Gateway {
+                    (350.0, 250.0)
+                } else {
+                    let ang = (idx * 75.0).to_radians();
+                    (350.0 + 170.0 * ang.cos(), 250.0 + 170.0 * ang.sin())
+                }
+            });
+
+            let mut node = match dev.logical_role {
+                NodeRole::Gateway => {
+                    gw_assigned = true;
+                    topo.coordinator_id = nid;
+                    Node::new_gateway(nid.0, &dev.label, pos)
+                }
+                NodeRole::Relay => Node::new_relay(nid.0, &dev.label, pos),
+                NodeRole::EndNode => Node::new_end_node(nid.0, &dev.label, pos),
+                NodeRole::Unknown => Node::new_unknown_hardware(nid.0, &dev.label, pos),
+            };
+            node.source_kind = DataSource::Hardware;
+            node.notes = dev.notes.clone();
+            if let Some(p) = prev {
+                node.group = p.group.clone();
+                if !p.notes.is_empty() {
+                    node.notes = p.notes.clone();
+                }
+                node.physical_deployment = p.physical_deployment.clone();
+                node.packets_sent = p.packets_sent;
+                node.packets_received = p.packets_received;
             }
-            (false, false) => {
-                self.topology = NetworkTopology::create_default_star();
+
+            let is_primary = !self.serial_port.is_empty() && dev.port_path == self.serial_port;
+            let is_secondary = !self.secondary_serial_port.is_empty()
+                && dev.port_path == self.secondary_serial_port;
+            let (connected, info_ref) = if is_primary {
+                (self.hardware_connected, &self.device_info)
+            } else if is_secondary {
+                (
+                    self.secondary_hardware_connected,
+                    &self.secondary_device_info,
+                )
+            } else {
+                (false, &WioE5DeviceInfo::default())
+            };
+
+            node.status = if connected && info_ref.connection_state.is_healthy() {
+                NodeStatus::Active
+            } else if connected {
+                NodeStatus::Sleeping
+            } else {
+                NodeStatus::Offline
+            };
+            let existing_observed = prev
+                .and_then(|p| p.hardware_binding.as_ref())
+                .is_some_and(|hb| hb.link_observed);
+            node.hardware_binding = Some(make_binding(
+                &dev.port_path,
+                connected,
+                info_ref,
+                Some(dev.id),
+                existing_observed,
+            ));
+            topo.nodes.insert(nid, node);
+        }
+
+        // 2. Auto-map active connected USB serial ports if not already mapped by a registered device
+        let already_mapped = |port: &str, nodes: &std::collections::BTreeMap<NodeId, Node>| {
+            nodes.values().any(|n| {
+                n.hardware_binding
+                    .as_ref()
+                    .is_some_and(|hb| hb.port_path == port)
+            })
+        };
+
+        if self.hardware_connected
+            && !self.serial_port.is_empty()
+            && !already_mapped(&self.serial_port, &topo.nodes)
+        {
+            let nid = NodeId(next_id);
+            next_id += 1;
+            let prev = prev_nodes.get(&nid);
+            let pos = prev
+                .map(|p| p.position)
+                .unwrap_or(if self.secondary_hardware_connected {
+                    (240.0, 250.0)
+                } else {
+                    (350.0, 250.0)
+                });
+            let mut node = if !gw_assigned {
+                topo.coordinator_id = nid;
+                Node::new_gateway(
+                    nid.0,
+                    prev.map(|p| p.name.as_str()).unwrap_or("Wio-Node-1"),
+                    pos,
+                )
+            } else {
+                Node::new_end_node(
+                    nid.0,
+                    prev.map(|p| p.name.as_str()).unwrap_or("Wio-Node-1"),
+                    pos,
+                )
+            };
+            node.source_kind = DataSource::Hardware;
+            node.status = if self.device_info.connection_state.is_healthy() {
+                NodeStatus::Active
+            } else {
+                NodeStatus::Sleeping
+            };
+            let existing_observed = prev
+                .and_then(|p| p.hardware_binding.as_ref())
+                .is_some_and(|hb| hb.link_observed);
+            node.hardware_binding = Some(make_binding(
+                &self.serial_port,
+                true,
+                &self.device_info,
+                None,
+                existing_observed,
+            ));
+            topo.nodes.insert(nid, node);
+        }
+
+        if self.secondary_hardware_connected
+            && !self.secondary_serial_port.is_empty()
+            && !already_mapped(&self.secondary_serial_port, &topo.nodes)
+        {
+            let nid = NodeId(next_id);
+            let prev = prev_nodes.get(&nid);
+            let pos = prev.map(|p| p.position).unwrap_or((460.0, 250.0));
+            let mut node = Node::new_end_node(
+                nid.0,
+                prev.map(|p| p.name.as_str()).unwrap_or("Wio-Node-2"),
+                pos,
+            );
+            node.source_kind = DataSource::Hardware;
+            node.status = if self.secondary_device_info.connection_state.is_healthy() {
+                NodeStatus::Active
+            } else {
+                NodeStatus::Sleeping
+            };
+            let existing_observed = prev
+                .and_then(|p| p.hardware_binding.as_ref())
+                .is_some_and(|hb| hb.link_observed);
+            node.hardware_binding = Some(make_binding(
+                &self.secondary_serial_port,
+                true,
+                &self.secondary_device_info,
+                None,
+                existing_observed,
+            ));
+            topo.nodes.insert(nid, node);
+        }
+
+        // Preserve Configured and Observed links whose endpoints still exist
+        for link in prev_links {
+            if topo.nodes.contains_key(&link.source) && topo.nodes.contains_key(&link.destination) {
+                topo.links.push(link);
             }
         }
+        // Ensure a Configured star edge when primary+secondary exist without explicit link yet
+        if topo.links.is_empty() && topo.nodes.len() >= 2 {
+            let coord_id = topo.coordinator_id;
+            let others: Vec<NodeId> = topo
+                .nodes
+                .keys()
+                .copied()
+                .filter(|&id| id != coord_id)
+                .collect();
+            for other in others {
+                topo.add_configured_link(
+                    other,
+                    coord_id,
+                    LinkDirection::Bidirectional,
+                    LinkRelationship::Configured,
+                );
+            }
+        }
+
+        self.hw_topology = topo;
+    }
+
+    fn collect_diagnostics(&self, link_snap: &LinkAnalyticsSnapshot) -> Vec<DiagnosticEntry> {
+        let mut out = Vec::new();
+        if let Some(ref err) = self.last_worker_error {
+            out.push(DiagnosticEntry {
+                category: "Worker".to_string(),
+                severity: DiagnosticSeverity::Error,
+                message: err.clone(),
+                source: "Runtime".to_string(),
+            });
+        }
+        if let Some(ref err) = self.hardware_error {
+            out.push(DiagnosticEntry {
+                category: "Serial".to_string(),
+                severity: DiagnosticSeverity::Error,
+                message: err.clone(),
+                source: "Node 1".to_string(),
+            });
+        }
+        if let Some(ref err) = self.secondary_hardware_error {
+            out.push(DiagnosticEntry {
+                category: "Serial".to_string(),
+                severity: DiagnosticSeverity::Error,
+                message: err.clone(),
+                source: "Node 2".to_string(),
+            });
+        }
+        if !self.is_simulation_mode {
+            if self.hardware_connected && !self.device_info.capabilities.supports_raw_lora_test {
+                out.push(DiagnosticEntry {
+                    category: "Capability".to_string(),
+                    severity: DiagnosticSeverity::Warn,
+                    message:
+                        "AT+TEST raw LoRa unsupported on Node 1 firmware; restricted to LoRaWAN AT."
+                            .to_string(),
+                    source: "Hardware".to_string(),
+                });
+            }
+            for entry in self.hardware_logs.iter().rev().take(20) {
+                if entry.direction == "ERR" {
+                    out.push(DiagnosticEntry {
+                        category: "AT Error".to_string(),
+                        severity: DiagnosticSeverity::Warn,
+                        message: entry.text.clone(),
+                        source: "Node 1".to_string(),
+                    });
+                }
+            }
+            for entry in self.secondary_hardware_logs.iter().rev().take(20) {
+                if entry.direction == "ERR" {
+                    out.push(DiagnosticEntry {
+                        category: "AT Error".to_string(),
+                        severity: DiagnosticSeverity::Warn,
+                        message: entry.text.clone(),
+                        source: "Node 2".to_string(),
+                    });
+                }
+            }
+        }
+        if link_snap.missing_sequence_count > 0 {
+            out.push(DiagnosticEntry {
+                category: "Sequence Gap".to_string(),
+                severity: DiagnosticSeverity::Warn,
+                message: format!(
+                    "{} missing sequence number(s) detected across active links.",
+                    link_snap.missing_sequence_count
+                ),
+                source: if self.is_simulation_mode {
+                    "Simulation"
+                } else {
+                    "Hardware"
+                }
+                .to_string(),
+            });
+        }
+        for (lid, m) in &link_snap.directional {
+            if m.is_stale {
+                out.push(DiagnosticEntry {
+                    category: "Stale Link".to_string(),
+                    severity: DiagnosticSeverity::Warn,
+                    message: format!("Link {lid} has no recent packet activity."),
+                    source: m
+                        .source
+                        .map(|s| s.as_str())
+                        .unwrap_or("Telemetry")
+                        .to_string(),
+                });
+            }
+        }
+        out
     }
 
     fn export_session_csv(&mut self) {
@@ -1223,8 +1590,10 @@ impl eframe::App for RadwioApp {
             Local::now().format("LOCAL %H:%M:%S").to_string()
         };
 
-        // 1. TOP PANEL: Breathable Global App Bar (sole Mode Switcher)
+        // 1. TOP PANEL: Breathable Global App Bar (sole Mode Switcher + Run/Stop/Reset + active experiment)
         let prev_mode = self.is_simulation_mode;
+        let mut on_top_primary_action = false;
+        let has_sim_activity = !self.packets.is_empty() || self.virtual_time_ms > 0;
         let top_frame = egui::Frame::new()
             .fill(p.bg_panel)
             .inner_margin(egui::Margin::symmetric(12, 10));
@@ -1238,13 +1607,32 @@ impl eframe::App for RadwioApp {
                     &clock_str,
                     self.hardware_connected,
                     &mut self.is_simulation_mode,
+                    &self.current_exp_name,
+                    !self.serial_port.trim().is_empty(),
+                    has_sim_activity,
+                    &mut on_top_primary_action,
+                    &mut on_stop,
+                    &mut on_reset,
                     &mut self.show_left_panel,
                     &mut self.show_right_panel,
+                    &mut self.show_bottom_panel,
                 );
             });
+        if on_top_primary_action {
+            if self.is_simulation_mode {
+                on_run_toggle = true;
+            } else {
+                on_hw_connect_toggle = true;
+            }
+        }
         // Pause simulation if switching to Hardware Mode so sim never silently mutates background stats,
         // and immediately recompute active session summary stats for the chosen mode.
         if prev_mode != self.is_simulation_mode {
+            self.selected_node_id = None;
+            self.selected_packet_id = None;
+            self.topo_state.selected_link_id = None;
+            self.topo_state.multi_selected_nodes.clear();
+            self.topo_state.needs_initial_fit = true;
             if !self.is_simulation_mode {
                 self.playback = PlaybackState::Paused;
                 self.stats = PacketStats::compute_from_packets(&self.hardware_packets);
@@ -1253,7 +1641,7 @@ impl eframe::App for RadwioApp {
             }
         }
 
-        // 2. BOTTOM STATUS BAR: breathable engineering status strip (strictly separated by mode)
+        // 2. BOTTOM STATUS BAR: unique session/engine metadata only (no duplicated KPIs or clock)
         let bot_frame = egui::Frame::new()
             .fill(p.bg_panel)
             .inner_margin(egui::Margin::symmetric(10, 5));
@@ -1264,103 +1652,106 @@ impl eframe::App for RadwioApp {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(8.0);
                     if self.is_simulation_mode {
-                        ui.label(
-                            RichText::new(format!("Packets: {}", self.stats.total_transmitted))
-                                .size(11.0)
-                                .color(p.text_secondary),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("│").size(11.0).color(p.border));
-                        ui.add_space(8.0);
-
-                        let pdr_str = if self.stats.total_transmitted > 0 {
-                            format!("{:.1}%", self.stats.delivery_ratio * 100.0)
+                        let topo_kind = if self.topology.is_mesh {
+                            "Mesh"
                         } else {
-                            "—".to_string()
+                            "Star"
+                        };
+                        let dc_mode = if self.sim_config.enforce_duty_cycle {
+                            "DC Enforced"
+                        } else {
+                            "DC Advisory"
                         };
                         ui.label(
-                            RichText::new(format!("PDR: {}", pdr_str))
-                                .size(11.0)
-                                .color(p.text_secondary),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("│").size(11.0).color(p.border));
-                        ui.add_space(8.0);
-
-                        let lat_str = if self.stats.total_received > 0 {
-                            format!("{:.1} ms", self.stats.average_latency_ms)
-                        } else {
-                            "—".to_string()
-                        };
-                        ui.label(
-                            RichText::new(format!("Latency: {}", lat_str))
-                                .size(11.0)
-                                .color(p.text_secondary),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("│").size(11.0).color(p.border));
-                        ui.add_space(8.0);
-
-                        let total_secs = self.virtual_time_ms / 1000;
-                        let tenths = (self.virtual_time_ms % 1000) / 100;
-                        let mins = (total_secs % 3600) / 60;
-                        let secs = total_secs % 60;
-                        ui.label(
-                            RichText::new(format!("{}:{:02}.{}", mins, secs, tenths))
-                                .size(11.0)
+                            RichText::new(format!("Seed: {}", self.seed))
+                                .size(12.0)
                                 .family(egui::FontFamily::Monospace)
                                 .color(p.text_secondary),
                         );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("│").size(12.0).color(p.border));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(topo_kind).size(12.0).color(p.text_secondary));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("│").size(12.0).color(p.border));
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(self.sim_config.regional_band.label())
+                                .size(12.0)
+                                .color(p.text_secondary),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("│").size(12.0).color(p.border));
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(dc_mode).size(12.0).color(p.text_secondary));
                     } else {
                         let hw_label = if self.hardware_connected {
-                            self.serial_port.clone()
+                            self.serial_port.as_str()
                         } else {
-                            "No device".to_string()
+                            "No device"
                         };
-                        ui.label(RichText::new(hw_label).size(11.0).color(p.text_secondary));
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("│").size(11.0).color(p.border));
-                        ui.add_space(8.0);
-
-                        let tx_cmds = self
-                            .hardware_logs
-                            .iter()
-                            .filter(|l| l.direction == "TX")
-                            .count();
-                        let rx_resps = self
-                            .hardware_logs
-                            .iter()
-                            .filter(|l| l.direction == "RX")
-                            .count();
                         ui.label(
-                            RichText::new(format!(
-                                "Ports: {}  │  AT TX: {}  │  RX: {}",
-                                self.discovered_ports.len(),
-                                tx_cmds,
-                                rx_resps
-                            ))
-                            .size(11.0)
-                            .color(p.text_secondary),
+                            RichText::new(hw_label)
+                                .size(12.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(p.text_secondary),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("│").size(12.0).color(p.border));
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(format!("Baud: {} bps", self.baud_rate))
+                                .size(12.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(p.text_secondary),
                         );
                     }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("radwio v{}", env!("CARGO_PKG_VERSION")))
-                                .size(10.5)
-                                .color(p.text_disabled),
-                        );
-                    });
                 });
             });
+
+        let link_analytics = {
+            let (topo_ref, pkts_ref, evs_ref, src_kind, now_ms) = if self.is_simulation_mode {
+                (
+                    &self.topology,
+                    self.packets.as_slice(),
+                    self.events.as_slice(),
+                    DataSource::Simulation,
+                    self.virtual_time_ms,
+                )
+            } else {
+                let now_hw = chrono::Utc::now().timestamp_millis().max(0) as u64;
+                (
+                    &self.hw_topology,
+                    self.hardware_packets.as_slice(),
+                    self.hardware_events.as_slice(),
+                    DataSource::Hardware,
+                    now_hw,
+                )
+            };
+            LinkAnalyticsSnapshot::compute(
+                topo_ref,
+                pkts_ref,
+                evs_ref,
+                topo_ref.visual_config.quality_metric,
+                src_kind,
+                now_ms,
+                &self.topo_state.quality_thresholds,
+            )
+        };
+        let diagnostics = self.collect_diagnostics(&link_analytics);
 
         // 3. LEFT PANEL: Navigation Sidebar
         if self.show_left_panel {
             egui::Panel::left("left_nav_panel")
-                .exact_size(190.0)
+                .exact_size(220.0)
                 .resizable(false)
                 .show(ui, |ui| {
+                    let active_exp = if self.is_simulation_mode {
+                        self.topology.name.as_str()
+                    } else {
+                        self.hw_topology.name.as_str()
+                    };
+                    let _ = active_exp;
                     NavigationSidebar::show(
                         ui,
                         &mut self.navigation,
@@ -1372,18 +1763,23 @@ impl eframe::App for RadwioApp {
                 });
         }
 
-        // 4. RIGHT PANEL: Inspector on non-dashboard views when a node/packet is selected
+        // 4. RIGHT PANEL: Inspector on non-dashboard views when a node/link/packet is selected
         if self.show_right_panel
             && self.navigation != NavigationSection::Dashboard
-            && (self.selected_node_id.is_some() || self.selected_packet_id.is_some())
+            && (self.selected_node_id.is_some()
+                || self.topo_state.selected_link_id.is_some()
+                || self.selected_packet_id.is_some())
         {
+            let inspector_frame = egui::Frame::new()
+                .fill(p.bg_panel)
+                .inner_margin(egui::Margin::symmetric(14, 10));
             egui::Panel::right("right_inspector_panel")
-                .exact_size(280.0)
+                .frame(inspector_frame)
+                .default_size(328.0)
+                .min_size(296.0)
+                .max_size(440.0)
                 .resizable(true)
                 .show(ui, |ui| {
-                    let sel_node = self
-                        .selected_node_id
-                        .and_then(|id| self.topology.get_node_mut(id));
                     let active_packets = if self.is_simulation_mode {
                         &self.packets
                     } else {
@@ -1392,37 +1788,93 @@ impl eframe::App for RadwioApp {
                     let sel_packet = self
                         .selected_packet_id
                         .and_then(|id| active_packets.iter().find(|p| p.id == id));
-                    if RightInspector::show(ui, sel_node, sel_packet) {
+                    let active_topo = if self.is_simulation_mode {
+                        &mut self.topology
+                    } else {
+                        &mut self.hw_topology
+                    };
+                    let insp_actions = RightInspector::show(
+                        ui,
+                        active_topo,
+                        self.selected_node_id,
+                        self.topo_state.selected_link_id,
+                        sel_packet,
+                        &link_analytics,
+                        self.is_simulation_mode,
+                        &self.device_info,
+                        &self.secondary_device_info,
+                    );
+                    if insp_actions.node_mutated {
                         topology_modified = true;
+                    }
+                    if let Some(lid) = insp_actions.remove_link {
+                        active_topo.remove_link(lid);
+                        self.topo_state.selected_link_id = None;
+                        topology_modified = true;
+                    }
+                    if let Some(lid) = insp_actions.toggle_link_active {
+                        if let Some(l) = active_topo.links.iter_mut().find(|l| l.id() == lid) {
+                            l.active = !l.active;
+                            topology_modified = true;
+                        }
+                    }
+                    if let Some(pid) = insp_actions.inspect_packet {
+                        self.selected_packet_id = Some(pid);
+                        self.selected_node_id = None;
+                        self.topo_state.selected_link_id = None;
                     }
                 });
         }
 
-        // 5. BOTTOM PANEL: Packet stream / event log / diagnostics
-        egui::Panel::bottom("bottom_panel")
-            .resizable(true)
-            .default_size(190.0)
-            .min_size(90.0)
-            .show(ui, |ui| {
-                let active_packets = if self.is_simulation_mode {
-                    &self.packets
-                } else {
-                    &self.hardware_packets
-                };
-                let active_events = if self.is_simulation_mode {
-                    &self.events
-                } else {
-                    &self.hardware_events
-                };
-                BottomPanel::show(
-                    ui,
-                    &mut self.bottom_tab,
-                    active_packets,
-                    active_events,
-                    self.is_simulation_mode,
-                    &mut self.selected_packet_id,
-                );
-            });
+        // 5. BOTTOM PANEL: Packet stream / event log / diagnostics / link metrics
+        if self.show_bottom_panel {
+            egui::Panel::bottom("bottom_panel")
+                .resizable(true)
+                .default_size(190.0)
+                .min_size(90.0)
+                .show(ui, |ui| {
+                    let active_packets = if self.is_simulation_mode {
+                        &self.packets
+                    } else {
+                        &self.hardware_packets
+                    };
+                    let active_events = if self.is_simulation_mode {
+                        &self.events
+                    } else {
+                        &self.hardware_events
+                    };
+                    let active_topo = if self.is_simulation_mode {
+                        &self.topology
+                    } else {
+                        &self.hw_topology
+                    };
+                    let bp_actions = BottomPanel::show(
+                        ui,
+                        &mut self.bottom_tab,
+                        &mut self.bottom_state,
+                        active_topo,
+                        active_packets,
+                        active_events,
+                        &diagnostics,
+                        &link_analytics,
+                        self.is_simulation_mode,
+                        &mut self.selected_packet_id,
+                    );
+                    if let Some(pid) = bp_actions.selected_packet {
+                        self.selected_packet_id = Some(pid);
+                        self.selected_node_id = None;
+                        self.topo_state.selected_link_id = None;
+                    }
+                    if let Some(lid) = bp_actions.selected_link {
+                        self.topo_state.selected_link_id = Some(lid);
+                        self.selected_node_id = None;
+                        self.selected_packet_id = None;
+                    }
+                    if bp_actions.export_csv_requested {
+                        self.export_session_csv();
+                    }
+                });
+        }
 
         // 6. CENTRAL PANEL: Active Workspace
         egui::CentralPanel::default().show(ui, |ui| {
@@ -1463,9 +1915,14 @@ impl eframe::App for RadwioApp {
                             self.hardware_events.as_slice(),
                         )
                     };
+                    let dash_topo = if self.is_simulation_mode {
+                        &mut self.topology
+                    } else {
+                        &mut self.hw_topology
+                    };
                     DashboardView::show(
                         ui,
-                        &mut self.topology,
+                        dash_topo,
                         &self.stats,
                         dash_packets,
                         dash_events,
@@ -1501,14 +1958,184 @@ impl eframe::App for RadwioApp {
                     );
                 }
                 NavigationSection::Topology => {
-                    if TopologyView::show(
+                    let recent_pkts = if self.is_simulation_mode {
+                        self.packets.as_slice()
+                    } else {
+                        self.hardware_packets.as_slice()
+                    };
+                    let active_topo = if self.is_simulation_mode {
+                        &mut self.topology
+                    } else {
+                        &mut self.hw_topology
+                    };
+                    let topo_actions = TopologyView::show(
                         ui,
-                        &mut self.topology,
+                        active_topo,
+                        &mut self.topo_state,
                         &mut self.selected_node_id,
+                        &mut self.selected_packet_id,
+                        self.is_simulation_mode,
                         &self.active_transmissions,
+                        recent_pkts,
                         self.virtual_time_ms,
-                    ) {
+                        &link_analytics,
+                        &self.saved_layouts,
+                        &self.discovered_ports,
+                        &self.registered_devices,
+                        self.hardware_connected,
+                        self.secondary_hardware_connected,
+                        &self.device_info,
+                        &self.secondary_device_info,
+                    );
+                    if topo_actions.topology_modified {
                         topology_modified = true;
+                    }
+                    if let Some(is_mesh) = topo_actions.topology_preset_switch {
+                        if self.is_simulation_mode {
+                            self.playback = PlaybackState::Paused;
+                            self.topology = if is_mesh {
+                                NetworkTopology::create_default_mesh()
+                            } else {
+                                NetworkTopology::create_default_star()
+                            };
+                            self.sim_config.mesh_routing_enabled = is_mesh;
+                            self.selected_node_id = None;
+                            self.topo_state.selected_link_id = None;
+                            self.selected_packet_id = None;
+                            let _ = self
+                                .tx_worker
+                                .send(WorkerCommand::UpdateSimConfig(self.sim_config.clone()));
+                            let _ = self
+                                .tx_worker
+                                .send(WorkerCommand::UpdateTopology(self.topology.clone()));
+                            let _ = self.tx_worker.send(WorkerCommand::Reset);
+                        }
+                    }
+                    if topo_actions.restore_default_layout {
+                        if self.is_simulation_mode {
+                            self.topology = NetworkTopology::create_default_star();
+                            topology_modified = true;
+                        } else {
+                            self.hw_topology
+                                .apply_auto_layout(TopologyLayoutPreset::Star);
+                        }
+                    }
+                    if let Some(name) = topo_actions.save_layout_name {
+                        let topo_snap = if self.is_simulation_mode {
+                            self.topology.clone()
+                        } else {
+                            self.hw_topology.clone()
+                        };
+                        let now_utc = chrono::Utc::now();
+                        let layout = SavedTopologyLayout {
+                            id: uuid::Uuid::new_v4(),
+                            name,
+                            topology_type: if topo_snap.is_mesh {
+                                "Mesh".to_string()
+                            } else {
+                                "Star".to_string()
+                            },
+                            topology: topo_snap,
+                            created_at: now_utc,
+                            updated_at: now_utc,
+                        };
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::SaveTopologyLayout(layout));
+                    }
+                    if let Some(layout) = topo_actions.load_layout {
+                        if self.is_simulation_mode {
+                            self.topology = layout.topology;
+                            self.sim_config.mesh_routing_enabled = self.topology.is_mesh;
+                            let _ = self
+                                .tx_worker
+                                .send(WorkerCommand::UpdateSimConfig(self.sim_config.clone()));
+                            topology_modified = true;
+                        } else {
+                            self.hw_topology = layout.topology;
+                        }
+                        self.selected_node_id = None;
+                        self.topo_state.selected_link_id = None;
+                    }
+                    if let Some(mut layout) = topo_actions.duplicate_layout {
+                        layout.id = uuid::Uuid::new_v4();
+                        layout.name = format!("{} (Copy)", layout.name);
+                        layout.updated_at = chrono::Utc::now();
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::SaveTopologyLayout(layout));
+                    }
+                    if let Some((uid, new_name)) = topo_actions.rename_layout {
+                        if let Some(mut existing) =
+                            self.saved_layouts.iter().find(|l| l.id == uid).cloned()
+                        {
+                            existing.name = new_name;
+                            existing.updated_at = chrono::Utc::now();
+                            let _ = self
+                                .tx_worker
+                                .send(WorkerCommand::SaveTopologyLayout(existing));
+                        }
+                    }
+                    if let Some(del_id) = topo_actions.delete_layout_id {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::DeleteTopologyLayout(del_id));
+                    }
+                    if topo_actions.refresh_serial_ports {
+                        on_hw_refresh_ports = true;
+                    }
+                    if let Some(port) = topo_actions.connect_hardware_port {
+                        self.serial_port = port;
+                        if !self.hardware_connected {
+                            on_hw_connect_toggle = true;
+                        }
+                    }
+                    if let Some((port_path, label, role)) = topo_actions.register_hardware_device {
+                        let assigned_id = self
+                            .hw_topology
+                            .nodes
+                            .keys()
+                            .map(|k| k.0)
+                            .max()
+                            .unwrap_or(0)
+                            + 1;
+                        let dev = RegisteredHardwareDevice {
+                            id: uuid::Uuid::new_v4(),
+                            port_path,
+                            label,
+                            logical_role: role,
+                            notes: String::new(),
+                            firmware: None,
+                            dev_addr: None,
+                            dev_eui: None,
+                            supports_raw_lora: None,
+                            supports_lorawan: None,
+                            in_topology: true,
+                            assigned_node_id: Some(NodeId(assigned_id)),
+                            created_at: chrono::Utc::now(),
+                            last_seen_at: None,
+                        };
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::SaveRegisteredHardwareDevice(dev));
+                    }
+                    if let Some(dev_id) = topo_actions.toggle_device_in_topology {
+                        if let Some(mut dev) = self
+                            .registered_devices
+                            .iter()
+                            .find(|d| d.id == dev_id)
+                            .cloned()
+                        {
+                            dev.in_topology = !dev.in_topology;
+                            let _ = self
+                                .tx_worker
+                                .send(WorkerCommand::SaveRegisteredHardwareDevice(dev));
+                        }
+                    }
+                    if let Some(dev_id) = topo_actions.delete_device_record {
+                        let _ = self
+                            .tx_worker
+                            .send(WorkerCommand::DeleteRegisteredHardwareDevice(dev_id));
                     }
                 }
                 NavigationSection::Simulator => {
@@ -1602,11 +2229,16 @@ impl eframe::App for RadwioApp {
                             DataSource::Hardware,
                         )
                     };
+                    let active_topo = if self.is_simulation_mode {
+                        &self.topology
+                    } else {
+                        &self.hw_topology
+                    };
                     AnalyzerView::show(
                         ui,
                         active_packets,
                         active_events,
-                        &self.topology,
+                        active_topo,
                         self.virtual_time_ms,
                         data_source,
                         &mut self.filters,
@@ -1631,12 +2263,17 @@ impl eframe::App for RadwioApp {
                         &mut on_save_notes,
                         &mut self.exp_compare_a,
                         &mut self.exp_compare_b,
+                        &self.experiment_topologies,
                     );
                     if on_commit_save {
-                        let (source, packets) = if self.is_simulation_mode {
-                            (DataSource::Simulation, None)
+                        let (source, packets, topo_snap) = if self.is_simulation_mode {
+                            (DataSource::Simulation, None, Some(self.topology.clone()))
                         } else {
-                            (DataSource::Hardware, Some(self.hardware_packets.clone()))
+                            (
+                                DataSource::Hardware,
+                                Some(self.hardware_packets.clone()),
+                                Some(self.hw_topology.clone()),
+                            )
                         };
                         let _ = self.tx_worker.send(WorkerCommand::SaveExperiment {
                             name: self.current_exp_name.clone(),
@@ -1644,6 +2281,7 @@ impl eframe::App for RadwioApp {
                             seed: self.seed,
                             source,
                             packets,
+                            topology: topo_snap,
                         });
                     }
                     if let Some((id, notes)) = on_save_notes {
@@ -1901,7 +2539,7 @@ impl eframe::App for RadwioApp {
                 topology_modified = true;
             }
         }
-        if topology_modified {
+        if topology_modified && self.is_simulation_mode {
             if self.topology.is_mesh && !self.sim_config.mesh_routing_enabled {
                 self.sim_config.mesh_routing_enabled = true;
                 let _ = self
@@ -2018,5 +2656,59 @@ mod csv_tests {
         assert!(hardware_log_csv_header().contains("source"));
         let row = hardware_log_csv_row(&entry);
         assert!(row.contains(",Hardware,"), "row: {row}");
+    }
+}
+
+#[cfg(test)]
+mod topology_integration_tests {
+    use super::*;
+
+    #[test]
+    fn hardware_topology_rebuild_preserves_simulation_and_custom_positions() {
+        let (tx_cmd, _rx_cmd) = crossbeam_channel::unbounded();
+        let (_tx_resp, rx_resp) = crossbeam_channel::unbounded();
+        let mut app = RadwioApp::new(tx_cmd, rx_resp, ":memory:".to_string());
+
+        let orig_sim_nodes = app.topology.nodes.len();
+        app.registered_devices.push(RegisteredHardwareDevice {
+            id: uuid::Uuid::new_v4(),
+            port_path: "/dev/ttyUSB0".to_string(),
+            label: "Lab Gateway".to_string(),
+            logical_role: NodeRole::Gateway,
+            notes: "Bench unit".to_string(),
+            firmware: Some("4.0.11".to_string()),
+            dev_addr: None,
+            dev_eui: None,
+            supports_raw_lora: Some(true),
+            supports_lorawan: Some(true),
+            in_topology: true,
+            assigned_node_id: Some(NodeId(1)),
+            created_at: chrono::Utc::now(),
+            last_seen_at: None,
+        });
+        app.rebuild_hardware_topology();
+
+        // Simulation topology remains untouched and independent
+        assert_eq!(app.topology.nodes.len(), orig_sim_nodes);
+        // Hardware topology holds the registered node without fabricating an observed RF link
+        let gw = app
+            .hw_topology
+            .get_node(NodeId(1))
+            .expect("hw gateway placed");
+        assert_eq!(gw.name, "Lab Gateway");
+        assert!(
+            !gw.hardware_binding.as_ref().unwrap().link_observed,
+            "serial registration alone must not mark RF link as observed"
+        );
+
+        // User drags hardware node manually; subsequent serial updates preserve position
+        app.hw_topology.get_node_mut(NodeId(1)).unwrap().position = (412.0, 188.0);
+        app.hardware_connected = true;
+        app.serial_port = "/dev/ttyUSB0".to_string();
+        app.rebuild_hardware_topology();
+        assert_eq!(
+            app.hw_topology.get_node(NodeId(1)).unwrap().position,
+            (412.0, 188.0)
+        );
     }
 }

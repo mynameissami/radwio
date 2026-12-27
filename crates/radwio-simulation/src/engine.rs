@@ -217,6 +217,9 @@ impl SimulationEngine {
 
         let interval = node.tx_interval_secs;
         let jitter_range = node.tx_jitter_secs;
+        let repeated_tx = node.repeated_tx_enabled;
+        let target_payload_bytes = node.payload_size_bytes.clamp(8, 222);
+
         let jitter: f64 = if jitter_range > 0.0 {
             self.rng.gen_range(-jitter_range..jitter_range)
         } else {
@@ -224,20 +227,32 @@ impl SimulationEngine {
         };
         let next_delta_ms = ((interval + jitter).max(0.5) * 1000.0) as u64;
         let next_tx_time = self.virtual_time.as_ms() + next_delta_ms;
-        self.scheduler.schedule(
-            next_tx_time,
-            ScheduledAction::NodePeriodicTransmission { node_id },
-        );
+        if repeated_tx
+            && self
+                .config
+                .sim_duration_limit_ms
+                .is_none_or(|limit| next_tx_time <= limit)
+        {
+            self.scheduler.schedule(
+                next_tx_time,
+                ScheduledAction::NodePeriodicTransmission { node_id },
+            );
+        }
 
         let seq = self.seq_counters.entry(node_id).or_insert(0);
         *seq += 1;
         let sequence_number = *seq;
-        let payload_text = format!(
+        let mut payload_text = format!(
             "TELEMETRY:node={},seq={},temp={:.1}C",
             node_id.0,
             sequence_number,
             22.5 + (node_id.0 as f32) * 0.4
         );
+        if payload_text.len() < target_payload_bytes && target_payload_bytes > 32 {
+            let extra = target_payload_bytes - payload_text.len();
+            payload_text.push('|');
+            payload_text.extend(std::iter::repeat_n('0', extra.saturating_sub(1)));
+        }
 
         self.launch_transmission(node_id, node_id, sequence_number, payload_text, 0, 1)
     }

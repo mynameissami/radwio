@@ -89,8 +89,6 @@ impl SettingsView {
                             *on_theme_changed = true;
                         }
                     }
-                    ui.add_space(8.0);
-                    status_pill(ui, theme_mode.label(), Status::Accent);
                 });
                 ui.add_space(4.0);
                 ui.label(

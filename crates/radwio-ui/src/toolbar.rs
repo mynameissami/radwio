@@ -1,9 +1,9 @@
-// TopToolbar — Breathable dark-black app bar with monochrome icons,
-// single Mode Switcher (Simulation vs Hardware), tight non-stretching right chips, and button states.
+// TopToolbar — single home for branding, active experiment, mode switcher, primary CTA,
+// clock, panel toggles (with tooltips), and connection/sim status.
 
-use crate::icons::Icons;
+use crate::icons::{self, Icons};
 use crate::theme::Theme;
-use egui::{Align, Color32, CursorIcon, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Align, CursorIcon, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -14,21 +14,28 @@ pub enum PlaybackState {
 pub struct TopToolbar;
 
 impl TopToolbar {
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         ui: &mut Ui,
         playback: &mut PlaybackState,
         clock_str: &str,
         hardware_connected: bool,
         is_simulation_mode: &mut bool,
+        active_experiment: &str,
+        can_connect_hardware: bool,
+        has_sim_activity: bool,
+        on_primary_action: &mut bool,
+        on_stop: &mut bool,
+        on_reset: &mut bool,
         show_left_panel: &mut bool,
         show_right_panel: &mut bool,
+        show_bottom_panel: &mut bool,
     ) {
         let p = Theme::p();
 
-        // Explicit horizontal centered layout inside padded top frame guarantees equal top/bottom space
         ui.horizontal_centered(|ui| {
-            // 1. Monochrome Brand Logo & Version
-            Icons::show_icon_box(ui, "antenna", 22.0, p.text_primary, Color32::TRANSPARENT, 0);
+            // 1. Brand Logo & Version
+            Icons::show(ui, icons::ANTENNA, icons::SIZE_MD, p.text_primary);
             ui.add_space(4.0);
             ui.label(
                 RichText::new("radwio")
@@ -38,48 +45,107 @@ impl TopToolbar {
             );
             ui.label(
                 RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    .size(11.0)
+                    .size(12.0)
                     .family(egui::FontFamily::Monospace)
-                    .color(p.text_disabled),
+                    .color(p.text_muted),
             );
 
-            ui.add_space(18.0);
+            ui.add_space(12.0);
 
-            // 2. Single Global Mode Switcher (Simulation vs Hardware) with real hover/active states
-            Self::mode_pill(ui, "Simulation", "chip", *is_simulation_mode, || {
-                *is_simulation_mode = true;
-            });
-
-            ui.add_space(6.0);
-
-            Self::mode_pill(ui, "Hardware", "plug", !*is_simulation_mode, || {
+            // 2. Single Global Mode Switcher (Simulation vs Hardware)
+            Self::mode_pill(
+                ui,
+                "Simulation",
+                icons::SIMULATOR,
+                *is_simulation_mode,
+                || {
+                    *is_simulation_mode = true;
+                },
+            );
+            ui.add_space(4.0);
+            Self::mode_pill(ui, "Hardware", icons::PLUG, !*is_simulation_mode, || {
                 *is_simulation_mode = false;
             });
 
-            // 3. Right side: panel toggles, clock, and status pill placed on top right
+            ui.add_space(10.0);
+
+            // 3. Merged Primary Controls (sole home for Run/Pause, Stop, Reset in Simulation Mode)
+            if *is_simulation_mode {
+                let is_running = *playback == PlaybackState::Running;
+                let (icon, label) = if is_running {
+                    (icons::PAUSE, "Pause")
+                } else {
+                    (icons::PLAY, "Run")
+                };
+                if Self::primary_cta(ui, icon, label, true) {
+                    *on_primary_action = true;
+                }
+                ui.add_space(4.0);
+                if Self::secondary_cta(ui, icons::STOP, "Stop", is_running) {
+                    *on_stop = true;
+                }
+                ui.add_space(4.0);
+                if Self::secondary_cta(ui, icons::RESET, "Reset", has_sim_activity) {
+                    *on_reset = true;
+                }
+            } else {
+                let label = if hardware_connected {
+                    "Disconnect"
+                } else {
+                    "Connect"
+                };
+                if Self::primary_cta(
+                    ui,
+                    icons::PLUG,
+                    label,
+                    hardware_connected || can_connect_hardware,
+                ) {
+                    *on_primary_action = true;
+                }
+            }
+
+            // 4. Active Experiment context shown right in header (Simulation Mode)
+            if *is_simulation_mode && !active_experiment.trim().is_empty() {
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(p.bg_raised)
+                    .corner_radius(4)
+                    .inner_margin(Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(active_experiment)
+                                    .size(12.0)
+                                    .color(p.text_secondary),
+                            )
+                            .truncate(),
+                        );
+                    });
+            }
+
+            // 5. Right side: status badge, clock pill, and layout panel toggles with tooltips
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (status_text, dot_col) = if *is_simulation_mode {
                     if *playback == PlaybackState::Running {
-                        ("Sim Running", p.accent)
+                        ("Running", p.accent)
                     } else {
-                        ("Sim Ready", p.ok)
+                        ("Ready", p.ok)
                     }
                 } else if hardware_connected {
-                    ("Wio-E5 Connected", p.ok)
+                    ("Connected", p.ok)
                 } else {
-                    ("Hardware Offline", p.text_secondary)
+                    ("Offline", p.text_muted)
                 };
 
-                // Rightmost pill (added first in RTL)
+                // Status indicator (non-interactive tint, no heavy button outline)
                 egui::Frame::new()
                     .fill(p.bg_raised)
-                    .stroke(Stroke::new(1.0, p.border))
                     .corner_radius(6)
                     .inner_margin(Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new(status_text)
-                                .size(11.5)
+                                .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
                         );
@@ -87,38 +153,38 @@ impl TopToolbar {
                         Icons::status_dot(ui, dot_col);
                     });
 
-                ui.add_space(8.0);
+                ui.add_space(6.0);
 
-                // Clock pill
+                // Clock readout (sole home for VIRT / LOCAL clock)
                 egui::Frame::new()
                     .fill(p.bg_raised)
-                    .stroke(Stroke::new(1.0, p.border))
                     .corner_radius(6)
                     .inner_margin(Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new(clock_str)
                                 .family(egui::FontFamily::Monospace)
-                                .size(11.5)
+                                .size(12.0)
                                 .color(p.text_primary),
                         );
                         ui.add_space(4.0);
-                        Icons::show_icon_box(
-                            ui,
-                            "clock",
-                            14.0,
-                            p.text_secondary,
-                            Color32::TRANSPARENT,
-                            0,
-                        );
+                        Icons::show(ui, icons::CLOCK, icons::SIZE_SM, p.text_secondary);
                     });
 
-                ui.add_space(12.0);
+                ui.add_space(10.0);
 
-                // Panel visibility toggles placed on top-right (right inspector & left sidebar)
+                // Panel visibility toggles (visual L→R: left sidebar, right inspector, bottom panel)
                 Self::panel_toggle_btn(
                     ui,
-                    "panel_right",
+                    icons::PANEL_BOTTOM,
+                    *show_bottom_panel,
+                    "Toggle Bottom Activity Panel",
+                    || *show_bottom_panel = !*show_bottom_panel,
+                );
+                ui.add_space(4.0);
+                Self::panel_toggle_btn(
+                    ui,
+                    icons::PANEL_RIGHT,
                     *show_right_panel,
                     "Toggle Right Inspector Panel",
                     || *show_right_panel = !*show_right_panel,
@@ -126,18 +192,62 @@ impl TopToolbar {
                 ui.add_space(4.0);
                 Self::panel_toggle_btn(
                     ui,
-                    "sidebar",
+                    icons::SIDEBAR_LEFT,
                     *show_left_panel,
-                    "Toggle Left Navigation Panel",
+                    "Toggle Left Navigation Sidebar",
                     || *show_left_panel = !*show_left_panel,
                 );
             });
         });
     }
 
-    fn mode_pill(ui: &mut Ui, label: &str, icon: &str, selected: bool, on_click: impl FnOnce()) {
+    fn primary_cta(ui: &mut Ui, glyph: &str, label: &str, enabled: bool) -> bool {
         let p = Theme::p();
-        let desired_size = Vec2::new(108.0, 30.0);
+        let text = RichText::new(format!("{glyph}  {label}"))
+            .size(12.5)
+            .strong()
+            .color(if enabled { p.bg_base } else { p.text_muted });
+        let btn = egui::Button::new(text)
+            .wrap_mode(egui::TextWrapMode::Extend)
+            .fill(if enabled { p.accent } else { p.bg_raised })
+            .stroke(Stroke::new(1.0, if enabled { p.accent } else { p.border }))
+            .corner_radius(6)
+            .min_size(Vec2::new(82.0, 28.0));
+        let mut resp = ui.add_enabled(enabled, btn);
+        if enabled {
+            resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        }
+        resp.clicked()
+    }
+
+    fn secondary_cta(ui: &mut Ui, glyph: &str, label: &str, enabled: bool) -> bool {
+        let p = Theme::p();
+        let text = RichText::new(format!("{glyph}  {label}"))
+            .size(12.0)
+            .color(if enabled {
+                p.text_primary
+            } else {
+                p.text_muted
+            });
+        let btn = egui::Button::new(text)
+            .wrap_mode(egui::TextWrapMode::Extend)
+            .fill(if enabled { p.bg_raised } else { p.bg_card })
+            .stroke(Stroke::new(
+                1.0,
+                if enabled { p.border } else { p.border_subtle },
+            ))
+            .corner_radius(6)
+            .min_size(Vec2::new(62.0, 28.0));
+        let mut resp = ui.add_enabled(enabled, btn);
+        if enabled {
+            resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        }
+        resp.clicked()
+    }
+
+    fn mode_pill(ui: &mut Ui, label: &str, glyph: &str, selected: bool, on_click: impl FnOnce()) {
+        let p = Theme::p();
+        let desired_size = Vec2::new(104.0, 28.0);
         let (rect, resp) = ui.allocate_exact_size(desired_size, Sense::click());
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
@@ -146,18 +256,12 @@ impl TopToolbar {
                 if resp.hovered() {
                     p.bg_hover
                 } else {
-                    p.bg_selected
+                    p.nav_active_bg
                 },
-                Stroke::new(1.2, p.text_primary),
+                Stroke::new(1.0, p.accent),
                 p.text_primary,
             )
-        } else if resp.is_pointer_button_down_on() {
-            (
-                p.bg_selected,
-                Stroke::new(1.0, p.border_bright),
-                p.text_primary,
-            )
-        } else if resp.hovered() {
+        } else if resp.hovered() || resp.is_pointer_button_down_on() {
             (
                 p.bg_hover,
                 Stroke::new(1.0, p.border_bright),
@@ -171,14 +275,15 @@ impl TopToolbar {
         painter.rect_filled(rect, 6.0, bg);
         painter.rect_stroke(rect, 6.0, border, egui::StrokeKind::Outside);
 
-        let icon_center = egui::Pos2::new(rect.left() + 20.0, rect.center().y);
-        match icon {
-            "chip" => Icons::draw_chip(painter, icon_center, 15.0, fg),
-            "plug" => Icons::draw_plug(painter, icon_center, 15.0, fg),
-            _ => {}
-        }
+        Icons::draw_glyph(
+            painter,
+            egui::Pos2::new(rect.left() + 18.0, rect.center().y),
+            glyph,
+            icons::SIZE_SM,
+            if selected { p.accent } else { fg },
+        );
         painter.text(
-            egui::Pos2::new(rect.left() + 34.0, rect.center().y),
+            egui::Pos2::new(rect.left() + 32.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
             egui::FontId::proportional(12.5),
@@ -192,13 +297,13 @@ impl TopToolbar {
 
     fn panel_toggle_btn(
         ui: &mut Ui,
-        icon: &str,
+        glyph: &str,
         active: bool,
         tooltip: &str,
         on_click: impl FnOnce(),
     ) {
         let p = Theme::p();
-        let size = Vec2::new(30.0, 30.0);
+        let size = Vec2::new(28.0, 28.0);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
@@ -219,18 +324,14 @@ impl TopToolbar {
                 p.text_secondary,
             )
         } else {
-            (p.bg_card, Stroke::new(1.0, p.border), p.text_disabled)
+            (p.bg_card, Stroke::new(1.0, p.border), p.text_muted)
         };
 
         let painter = ui.painter();
         painter.rect_filled(rect, 6.0, bg);
         painter.rect_stroke(rect, 6.0, border, egui::StrokeKind::Outside);
 
-        match icon {
-            "sidebar" => Icons::draw_sidebar_toggle(painter, rect.center(), 15.0, fg),
-            "panel_right" => Icons::draw_panel_right(painter, rect.center(), 15.0, fg),
-            _ => {}
-        }
+        Icons::draw_glyph(painter, rect.center(), glyph, icons::SIZE_SM, fg);
 
         let resp = resp.on_hover_text(tooltip);
         if resp.clicked() {

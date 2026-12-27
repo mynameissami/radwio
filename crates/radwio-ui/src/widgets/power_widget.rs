@@ -1,58 +1,39 @@
-use crate::icons::Icons;
 use crate::theme::Theme;
-use crate::widgets::sparkline::draw_sparkline;
-use egui::{Color32, CursorIcon, Frame, Margin, RichText, Stroke, Ui};
+use crate::widgets::card::{dashboard_card, SP_4, SP_8};
+use crate::widgets::sparkline::draw_labeled_sparkline;
+use crate::widgets::{status_pill, Status};
+use egui::{CursorIcon, RichText, Ui};
 use radwio_import::PPK2Dataset;
 
 pub struct PowerWidget;
 
 impl PowerWidget {
-    pub fn show(ui: &mut Ui, ppk2_dataset: Option<&PPK2Dataset>, on_view_details: &mut bool) {
+    pub fn show(
+        ui: &mut Ui,
+        ppk2_dataset: Option<&PPK2Dataset>,
+        card_height: f32,
+        on_view_details: &mut bool,
+    ) {
         let p = Theme::p();
+        let (badge_label, badge_status) = if ppk2_dataset.is_some() {
+            ("PPK2 Loaded", Status::Ok)
+        } else {
+            ("No Data", Status::Neutral)
+        };
 
-        Frame::new()
-            .fill(p.bg_card)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(10)
-            .inner_margin(Margin::same(14))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    Icons::show_icon_box(ui, "bolt", 15.0, p.text_primary, Color32::TRANSPARENT, 0);
-                    ui.add_space(2.0);
-                    ui.label(
-                        RichText::new("Power Analysis")
-                            .size(13.5)
-                            .strong()
-                            .color(p.text_primary),
-                    );
+        let mut badge_slot = |ui: &mut Ui| {
+            status_pill(ui, badge_label, badge_status);
+        };
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (badge_label, badge_col, badge_bg) = if ppk2_dataset.is_some() {
-                            ("PPK2 Loaded", p.ok, p.status_ok_bg)
-                        } else {
-                            ("No PPK2 Data", p.text_secondary, p.bg_raised)
-                        };
-                        Frame::new()
-                            .fill(badge_bg)
-                            .stroke(Stroke::new(1.0, badge_col))
-                            .corner_radius(4)
-                            .inner_margin(Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(badge_label)
-                                        .size(9.5)
-                                        .strong()
-                                        .color(badge_col),
-                                );
-                            });
-                    });
-                });
-
-                ui.add_space(4.0);
-
+        dashboard_card(
+            ui,
+            "Power Analysis",
+            card_height,
+            Some(&mut badge_slot),
+            |ui| {
                 ui.label(
                     RichText::new("Avg Current")
-                        .size(10.5)
+                        .size(12.0)
                         .color(p.text_secondary),
                 );
                 let current_text = match ppk2_dataset {
@@ -67,47 +48,52 @@ impl PowerWidget {
                         .color(p.text_primary),
                 );
 
-                ui.add_space(4.0);
+                ui.add_space(SP_4);
 
-                // Sparkline / waveform keeps vivid cyan curve
                 if let Some(ds) = ppk2_dataset {
                     let wave = ds.normalized_waveform(24);
                     if wave.len() >= 2 {
-                        draw_sparkline(
+                        let min_ma = ds.min_current_ma as f32;
+                        let max_ma = ds.max_current_ma as f32;
+                        let last_ma = ds
+                            .samples
+                            .last()
+                            .map(|s| s.current_ma as f32)
+                            .unwrap_or(ds.average_current_ma as f32);
+                        draw_labeled_sparkline(
                             ui,
                             ui.available_width().max(80.0),
-                            22.0,
-                            p.accent,
-                            40,
+                            24.0,
+                            p.series[0],
                             &wave,
+                            &format!("{min_ma:.1}"),
+                            &format!("{max_ma:.1}"),
+                            &format!("{last_ma:.1} mA"),
                         );
                     }
                 } else {
-                    let baseline = [0.05_f32; 8];
-                    draw_sparkline(
-                        ui,
-                        ui.available_width().max(80.0),
-                        22.0,
-                        p.text_disabled,
-                        15,
-                        &baseline,
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Import a Nordic PPK2 CSV capture to analyze current.")
+                                .size(12.0)
+                                .color(p.text_muted),
+                        )
+                        .wrap(),
                     );
                 }
 
-                ui.add_space(4.0);
+                ui.add_space(SP_8);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let link_label = if ppk2_dataset.is_some() {
-                        "View Details ->"
+                        "View Details →"
                     } else {
-                        "Import CSV ->"
+                        "Import CSV →"
                     };
                     if ui
                         .add(
-                            egui::Label::new(
-                                RichText::new(link_label).size(11.0).color(p.text_primary),
-                            )
-                            .sense(egui::Sense::click()),
+                            egui::Label::new(RichText::new(link_label).size(12.0).color(p.accent))
+                                .sense(egui::Sense::click()),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
@@ -115,6 +101,7 @@ impl PowerWidget {
                         *on_view_details = true;
                     }
                 });
-            });
+            },
+        );
     }
 }

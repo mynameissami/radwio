@@ -324,6 +324,27 @@ impl SimulatorView {
                             {
                                 *on_config_changed = true;
                             }
+
+                            let mut has_limit = sim_config.sim_duration_limit_ms.is_some();
+                            if ui.checkbox(&mut has_limit, "Duration Limit (s)").changed() {
+                                sim_config.sim_duration_limit_ms =
+                                    if has_limit { Some(60_000) } else { None };
+                                *on_config_changed = true;
+                            }
+                            if let Some(limit_ms) = sim_config.sim_duration_limit_ms {
+                                let mut secs = (limit_ms / 1000).max(5);
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut secs)
+                                            .range(5..=86_400)
+                                            .suffix(" s"),
+                                    )
+                                    .changed()
+                                {
+                                    sim_config.sim_duration_limit_ms = Some(secs * 1000);
+                                    *on_config_changed = true;
+                                }
+                            }
                         });
                     });
 

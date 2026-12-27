@@ -1,8 +1,141 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
+use uuid::Uuid;
 
 use crate::error::DomainError;
 use crate::node::{Node, NodeId, NodeRole, NodeStatus};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct LinkId {
+    pub source: NodeId,
+    pub destination: NodeId,
+}
+
+impl LinkId {
+    pub const fn new(source: NodeId, destination: NodeId) -> Self {
+        Self {
+            source,
+            destination,
+        }
+    }
+
+    pub const fn reversed(self) -> Self {
+        Self {
+            source: self.destination,
+            destination: self.source,
+        }
+    }
+}
+
+impl fmt::Display for LinkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} -> {}", self.source, self.destination)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LinkRelationship {
+    #[default]
+    Simulated,
+    Configured,
+    Observed,
+}
+
+impl LinkRelationship {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Simulated => "Simulated",
+            Self::Configured => "Configured",
+            Self::Observed => "Observed RF",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LinkDirection {
+    #[default]
+    Unidirectional,
+    Bidirectional,
+}
+
+impl LinkDirection {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Unidirectional => "Unidirectional",
+            Self::Bidirectional => "Bidirectional",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LinkQualityMetric {
+    #[default]
+    Pdr,
+    Rssi,
+    Snr,
+    PacketLoss,
+}
+
+impl LinkQualityMetric {
+    pub fn all() -> &'static [Self] {
+        &[Self::Pdr, Self::Rssi, Self::Snr, Self::PacketLoss]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Pdr => "PDR",
+            Self::Rssi => "RSSI",
+            Self::Snr => "SNR",
+            Self::PacketLoss => "Loss",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TopologyLayoutPreset {
+    Star,
+    Circular,
+    ForceDirected,
+}
+
+impl TopologyLayoutPreset {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Star => "Star",
+            Self::Circular => "Circular",
+            Self::ForceDirected => "Force-Directed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TopologyVisualConfig {
+    pub show_grid: bool,
+    pub snap_to_grid: bool,
+    pub grid_spacing_px: f32,
+    pub show_range_rings: bool,
+    pub show_link_quality: bool,
+    pub show_packet_animation: bool,
+    pub quality_metric: LinkQualityMetric,
+    pub show_deployment_view: bool,
+}
+
+impl Default for TopologyVisualConfig {
+    fn default() -> Self {
+        Self {
+            show_grid: true,
+            snap_to_grid: false,
+            grid_spacing_px: 32.0,
+            show_range_rings: true,
+            show_link_quality: true,
+            show_packet_animation: true,
+            quality_metric: LinkQualityMetric::Pdr,
+            show_deployment_view: false,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkLink {
@@ -10,15 +143,37 @@ pub struct NetworkLink {
     pub destination: NodeId,
     pub link_quality_percent: u8,
     pub active: bool,
+    #[serde(default)]
+    pub direction: LinkDirection,
+    #[serde(default)]
+    pub relationship: LinkRelationship,
+}
+
+impl NetworkLink {
+    pub fn id(&self) -> LinkId {
+        LinkId::new(self.source, self.destination)
+    }
+}
+
+fn default_topology_name() -> String {
+    "Default Topology".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkTopology {
+    #[serde(default = "Uuid::new_v4")]
+    pub id: Uuid,
+    #[serde(default = "default_topology_name")]
+    pub name: String,
     pub coordinator_id: NodeId,
     pub nodes: BTreeMap<NodeId, Node>,
     pub links: Vec<NetworkLink>,
     #[serde(default)]
     pub is_mesh: bool,
+    #[serde(default)]
+    pub manual_positions: BTreeMap<NodeId, (f32, f32)>,
+    #[serde(default)]
+    pub visual_config: TopologyVisualConfig,
 }
 
 impl Default for NetworkTopology {
@@ -30,10 +185,14 @@ impl Default for NetworkTopology {
 impl NetworkTopology {
     pub fn new(coordinator_id: NodeId) -> Self {
         Self {
+            id: Uuid::new_v4(),
+            name: default_topology_name(),
             coordinator_id,
             nodes: BTreeMap::new(),
             links: Vec::new(),
             is_mesh: false,
+            manual_positions: BTreeMap::new(),
+            visual_config: TopologyVisualConfig::default(),
         }
     }
 
@@ -64,12 +223,17 @@ impl NetworkTopology {
         }
 
         let mut topology = Self {
+            id: Uuid::new_v4(),
+            name: "Star Network".to_string(),
             coordinator_id: coord_id,
             nodes,
             links: Vec::new(),
             is_mesh: false,
+            manual_positions: BTreeMap::new(),
+            visual_config: TopologyVisualConfig::default(),
         };
         topology.rebuild_links();
+        topology.snapshot_manual_positions();
         topology
     }
 
@@ -102,12 +266,17 @@ impl NetworkTopology {
         }
 
         let mut topo = Self {
+            id: Uuid::new_v4(),
+            name: "Multi-Hop Mesh".to_string(),
             coordinator_id: coord_id,
             nodes,
             links: Vec::new(),
             is_mesh: true,
+            manual_positions: BTreeMap::new(),
+            visual_config: TopologyVisualConfig::default(),
         };
         topo.rebuild_links();
+        topo.snapshot_manual_positions();
         topo
     }
 
@@ -121,6 +290,8 @@ impl NetworkTopology {
                         destination: self.coordinator_id,
                         link_quality_percent: 95,
                         active: true,
+                        direction: LinkDirection::Bidirectional,
+                        relationship: LinkRelationship::Simulated,
                     });
                 }
             }
@@ -142,15 +313,255 @@ impl NetworkTopology {
                         destination: b,
                         link_quality_percent: quality,
                         active: true,
+                        direction: LinkDirection::Bidirectional,
+                        relationship: LinkRelationship::Simulated,
                     });
                     self.links.push(NetworkLink {
                         source: b,
                         destination: a,
                         link_quality_percent: quality,
                         active: true,
+                        direction: LinkDirection::Bidirectional,
+                        relationship: LinkRelationship::Simulated,
                     });
                 }
             }
+        }
+    }
+
+    pub fn add_configured_link(
+        &mut self,
+        source: NodeId,
+        destination: NodeId,
+        direction: LinkDirection,
+        relationship: LinkRelationship,
+    ) {
+        if source == destination {
+            return;
+        }
+        if !self
+            .links
+            .iter()
+            .any(|l| l.source == source && l.destination == destination)
+        {
+            self.links.push(NetworkLink {
+                source,
+                destination,
+                link_quality_percent: 0,
+                active: true,
+                direction,
+                relationship,
+            });
+        }
+        if direction == LinkDirection::Bidirectional
+            && !self
+                .links
+                .iter()
+                .any(|l| l.source == destination && l.destination == source)
+        {
+            self.links.push(NetworkLink {
+                source: destination,
+                destination: source,
+                link_quality_percent: 0,
+                active: true,
+                direction,
+                relationship,
+            });
+        }
+    }
+
+    pub fn remove_link(&mut self, link_id: LinkId) {
+        self.links.retain(|l| l.id() != link_id);
+    }
+
+    pub fn get_link(&self, link_id: LinkId) -> Option<&NetworkLink> {
+        self.links.iter().find(|l| l.id() == link_id)
+    }
+
+    pub fn snapshot_manual_positions(&mut self) {
+        self.manual_positions.clear();
+        for (&id, node) in &self.nodes {
+            self.manual_positions.insert(id, node.position);
+        }
+    }
+
+    pub fn restore_manual_positions(&mut self) -> bool {
+        if self.manual_positions.is_empty() {
+            return false;
+        }
+        let mut restored = false;
+        for (&id, node) in &mut self.nodes {
+            if let Some(&pos) = self.manual_positions.get(&id) {
+                node.position = pos;
+                restored = true;
+            }
+        }
+        if restored && self.is_mesh {
+            self.rebuild_links();
+        }
+        restored
+    }
+
+    /// Applies an automatic graph layout in 2D canvas world coordinates without touching
+    /// physical deployment metadata. Snapshots existing positions first if no manual snapshot exists.
+    pub fn apply_auto_layout(&mut self, preset: TopologyLayoutPreset) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        if self.manual_positions.is_empty() {
+            self.snapshot_manual_positions();
+        }
+
+        let center = self
+            .coordinator()
+            .map(|c| c.position)
+            .unwrap_or((350.0, 250.0));
+
+        match preset {
+            TopologyLayoutPreset::Star => {
+                if let Some(gw) = self.nodes.get_mut(&self.coordinator_id) {
+                    gw.position = center;
+                }
+                let relays: Vec<NodeId> = self
+                    .nodes
+                    .iter()
+                    .filter(|(id, n)| **id != self.coordinator_id && n.role == NodeRole::Relay)
+                    .map(|(id, _)| *id)
+                    .collect();
+                let others: Vec<NodeId> = self
+                    .nodes
+                    .iter()
+                    .filter(|(id, n)| **id != self.coordinator_id && n.role != NodeRole::Relay)
+                    .map(|(id, _)| *id)
+                    .collect();
+
+                for (i, id) in relays.iter().enumerate() {
+                    let angle = (i as f32 / relays.len().max(1) as f32) * std::f32::consts::TAU;
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.position = (
+                            center.0 + 110.0 * angle.cos(),
+                            center.1 + 110.0 * angle.sin(),
+                        );
+                    }
+                }
+                let outer_r = if relays.is_empty() { 175.0 } else { 225.0 };
+                for (i, id) in others.iter().enumerate() {
+                    let angle = (i as f32 / others.len().max(1) as f32) * std::f32::consts::TAU;
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.position = (
+                            center.0 + outer_r * angle.cos(),
+                            center.1 + outer_r * angle.sin(),
+                        );
+                    }
+                }
+            }
+            TopologyLayoutPreset::Circular => {
+                let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+                let n_count = ids.len();
+                let radius = (120.0 + (n_count as f32) * 14.0).min(280.0);
+                for (i, id) in ids.iter().enumerate() {
+                    let angle = (i as f32 / n_count.max(1) as f32) * std::f32::consts::TAU;
+                    if let Some(n) = self.nodes.get_mut(id) {
+                        n.position = (
+                            center.0 + radius * angle.cos(),
+                            center.1 + radius * angle.sin(),
+                        );
+                    }
+                }
+            }
+            TopologyLayoutPreset::ForceDirected => {
+                // Deterministic Fruchterman-Reingold-inspired pass seeded from current layout
+                let ids: Vec<NodeId> = self.nodes.keys().copied().collect();
+                let n_count = ids.len();
+                if n_count <= 1 {
+                    return;
+                }
+                // Spread coincident nodes slightly before relaxing
+                for (idx, &id) in ids.iter().enumerate() {
+                    if let Some(n) = self.nodes.get_mut(&id) {
+                        if (n.position.0 - center.0).abs() < 1.0
+                            && (n.position.1 - center.1).abs() < 1.0
+                            && id != self.coordinator_id
+                        {
+                            let a = (idx as f32) * 1.1;
+                            n.position = (center.0 + 80.0 * a.cos(), center.1 + 80.0 * a.sin());
+                        }
+                    }
+                }
+
+                let ideal_k = 135.0_f32;
+                let mut pos_map: BTreeMap<NodeId, (f32, f32)> =
+                    self.nodes.iter().map(|(&id, n)| (id, n.position)).collect();
+
+                for iter in 0..48 {
+                    let step_cap = 28.0 * (1.0 - (iter as f32 / 56.0)).max(0.1);
+                    let mut disp: BTreeMap<NodeId, (f32, f32)> =
+                        ids.iter().map(|&id| (id, (0.0, 0.0))).collect();
+
+                    // Repulsion between all node pairs
+                    for i in 0..n_count {
+                        for j in (i + 1)..n_count {
+                            let a = ids[i];
+                            let b = ids[j];
+                            let pa = pos_map[&a];
+                            let pb = pos_map[&b];
+                            let dx = pa.0 - pb.0;
+                            let dy = pa.1 - pb.1;
+                            let dist = (dx * dx + dy * dy).sqrt().max(12.0);
+                            let force = (ideal_k * ideal_k) / dist;
+                            let ux = dx / dist;
+                            let uy = dy / dist;
+                            disp.get_mut(&a).unwrap().0 += ux * force;
+                            disp.get_mut(&a).unwrap().1 += uy * force;
+                            disp.get_mut(&b).unwrap().0 -= ux * force;
+                            disp.get_mut(&b).unwrap().1 -= uy * force;
+                        }
+                    }
+
+                    // Attraction along existing links
+                    for link in &self.links {
+                        if let (Some(&pa), Some(&pb)) =
+                            (pos_map.get(&link.source), pos_map.get(&link.destination))
+                        {
+                            let dx = pa.0 - pb.0;
+                            let dy = pa.1 - pb.1;
+                            let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+                            let force = (dist * dist) / (ideal_k * 2.0);
+                            let ux = dx / dist;
+                            let uy = dy / dist;
+                            disp.get_mut(&link.source).unwrap().0 -= ux * force;
+                            disp.get_mut(&link.source).unwrap().1 -= uy * force;
+                            disp.get_mut(&link.destination).unwrap().0 += ux * force;
+                            disp.get_mut(&link.destination).unwrap().1 += uy * force;
+                        }
+                    }
+
+                    // Apply clamped displacement (keep coordinator anchored)
+                    for &id in &ids {
+                        if id == self.coordinator_id {
+                            continue;
+                        }
+                        let (dx, dy) = disp[&id];
+                        let mag = (dx * dx + dy * dy).sqrt();
+                        if mag > 0.001 {
+                            let scale = mag.min(step_cap) / mag;
+                            let p = pos_map.get_mut(&id).unwrap();
+                            p.0 = (p.0 + dx * scale).clamp(center.0 - 420.0, center.0 + 420.0);
+                            p.1 = (p.1 + dy * scale).clamp(center.1 - 320.0, center.1 + 320.0);
+                        }
+                    }
+                }
+
+                for (id, pos) in pos_map {
+                    if let Some(n) = self.nodes.get_mut(&id) {
+                        n.position = pos;
+                    }
+                }
+            }
+        }
+
+        if self.is_mesh {
+            self.rebuild_links();
         }
     }
 
@@ -215,6 +626,7 @@ impl NetworkTopology {
             return Err(DomainError::DuplicateNodeId(node.id.0));
         }
         let id = node.id;
+        self.manual_positions.insert(id, node.position);
         self.nodes.insert(id, node);
         self.rebuild_links();
         Ok(())
@@ -227,6 +639,7 @@ impl NetworkTopology {
             ));
         }
         self.nodes.remove(&node_id);
+        self.manual_positions.remove(&node_id);
         self.rebuild_links();
         Ok(())
     }
@@ -248,5 +661,72 @@ impl NetworkTopology {
             .values()
             .filter(|n| n.role == NodeRole::EndNode)
             .collect()
+    }
+}
+
+/// Persisted named topology layout (independent from running hardware state).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedTopologyLayout {
+    pub id: Uuid,
+    pub name: String,
+    pub topology_type: String,
+    pub topology: NetworkTopology,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Persistent physical hardware device record, separate from transient canvas node layout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisteredHardwareDevice {
+    pub id: Uuid,
+    pub port_path: String,
+    pub label: String,
+    pub logical_role: NodeRole,
+    pub notes: String,
+    pub firmware: Option<String>,
+    pub dev_addr: Option<String>,
+    pub dev_eui: Option<String>,
+    pub supports_raw_lora: Option<bool>,
+    pub supports_lorawan: Option<bool>,
+    pub in_topology: bool,
+    pub assigned_node_id: Option<NodeId>,
+    pub created_at: DateTime<Utc>,
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_auto_layout_presets_and_manual_restore() {
+        let mut topo = NetworkTopology::create_default_star();
+        let orig = topo.nodes.get(&NodeId(2)).unwrap().position;
+
+        topo.apply_auto_layout(TopologyLayoutPreset::Circular);
+        let after_circ = topo.nodes.get(&NodeId(2)).unwrap().position;
+        assert_ne!(orig, after_circ);
+
+        topo.apply_auto_layout(TopologyLayoutPreset::ForceDirected);
+        assert!(topo.restore_manual_positions());
+        let restored = topo.nodes.get(&NodeId(2)).unwrap().position;
+        assert!((restored.0 - orig.0).abs() < 0.01 && (restored.1 - orig.1).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_physical_deployment_distance_does_not_use_canvas_coords() {
+        use crate::node::PhysicalDeployment;
+        let a = PhysicalDeployment {
+            coordinates_m: Some((0.0, 0.0)),
+            height_m: Some(1.5),
+            ..Default::default()
+        };
+        let b = PhysicalDeployment {
+            coordinates_m: Some((30.0, 40.0)),
+            height_m: Some(1.5),
+            ..Default::default()
+        };
+        let d = a.physical_distance_m(&b).expect("distance computed");
+        assert!((d - 50.0).abs() < 1e-6);
     }
 }

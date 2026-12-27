@@ -95,6 +95,27 @@ const MIGRATIONS: &[(&str, &str)] = &[
         ALTER TABLE packets ADD COLUMN source TEXT NOT NULL DEFAULT 'Simulation';
         "#,
     ),
+    (
+        "004_topology_layouts_and_devices",
+        r#"
+        CREATE TABLE IF NOT EXISTS topology_layouts (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            topology_type TEXT NOT NULL,
+            topology_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS registered_hardware_devices (
+            id TEXT PRIMARY KEY,
+            port_path TEXT NOT NULL,
+            label TEXT NOT NULL,
+            record_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        "#,
+    ),
 ];
 
 pub fn run_migrations(conn: &mut Connection) -> Result<(), StorageError> {

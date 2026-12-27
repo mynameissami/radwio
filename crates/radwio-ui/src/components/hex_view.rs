@@ -57,7 +57,7 @@ impl HexViewer {
             ui.add_space(4.0);
         }
 
-        ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+        ScrollArea::both().max_height(140.0).show(ui, |ui| {
             egui::Frame::new()
                 .fill(p.bg_base)
                 .stroke(egui::Stroke::new(1.0, p.border))

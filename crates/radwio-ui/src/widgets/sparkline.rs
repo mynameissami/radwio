@@ -1,6 +1,81 @@
-use egui::{Color32, Pos2, Stroke, Ui, Vec2};
+use crate::theme::Theme;
+use egui::{Align2, Color32, FontId, Pos2, Stroke, Ui, Vec2};
 
-/// Renders a smooth glowing wave sparkline inside a given width/height box.
+/// Renders a labeled mini-chart with min/max bounds and last value in monospace.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_labeled_sparkline(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    color: Color32,
+    data: &[f32],
+    min_label: &str,
+    max_label: &str,
+    last_label: &str,
+) {
+    if data.len() < 2 {
+        return;
+    }
+    let p = Theme::p();
+    let label_h = 13.0;
+    let (total_rect, _) =
+        ui.allocate_exact_size(Vec2::new(width, height + label_h), egui::Sense::hover());
+    let plot_rect = egui::Rect::from_min_max(
+        total_rect.min,
+        Pos2::new(total_rect.right(), total_rect.bottom() - label_h),
+    );
+    let painter = ui.painter();
+
+    // Subtle baseline & plot bounds
+    painter.line_segment(
+        [plot_rect.left_bottom(), plot_rect.right_bottom()],
+        Stroke::new(0.75, p.border_subtle),
+    );
+
+    let min_val = data.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_val = data.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let range = (max_val - min_val).max(0.001);
+
+    let pad_y = 2.0;
+    let usable_h = (plot_rect.height() - pad_y * 2.0).max(4.0);
+    let step_x = plot_rect.width() / (data.len() - 1) as f32;
+
+    let mut prev: Option<Pos2> = None;
+    let mut last_pt = plot_rect.left_bottom();
+    for (i, &val) in data.iter().enumerate() {
+        let norm = ((val - min_val) / range).clamp(0.0, 1.0);
+        let pt = Pos2::new(
+            plot_rect.left() + i as f32 * step_x,
+            plot_rect.bottom() - pad_y - norm * usable_h,
+        );
+        if let Some(p0) = prev {
+            painter.line_segment([p0, pt], Stroke::new(1.75, color));
+        }
+        prev = Some(pt);
+        last_pt = pt;
+    }
+    // Highlight last value dot
+    painter.circle_filled(last_pt, 2.5, color);
+
+    // Min / Max / Last monospace annotations (11.5–12px readable scale)
+    let font = FontId::monospace(10.5);
+    painter.text(
+        Pos2::new(total_rect.left(), plot_rect.bottom() + 2.0),
+        Align2::LEFT_TOP,
+        format!("min {min_label} · max {max_label}"),
+        font.clone(),
+        p.text_muted,
+    );
+    painter.text(
+        Pos2::new(total_rect.right(), plot_rect.bottom() + 2.0),
+        Align2::RIGHT_TOP,
+        last_label,
+        font,
+        color,
+    );
+}
+
+/// Kept for non-dashboard callers (e.g. PowerView) with zero unnecessary polygon allocations.
 pub fn draw_sparkline(
     ui: &mut Ui,
     width: f32,
@@ -20,37 +95,39 @@ pub fn draw_sparkline(
     let max_val = data.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let range = (max_val - min_val).max(0.001);
 
-    // Padding inside sparkline box
-    let pad_y = 3.0;
+    let pad_y = 2.0;
     let usable_height = (rect.height() - pad_y * 2.0).max(4.0);
-
     let step_x = rect.width() / (data.len() - 1) as f32;
-    let mut points: Vec<Pos2> = Vec::with_capacity(data.len());
 
-    for (i, &val) in data.iter().enumerate() {
-        let norm = (val - min_val) / range;
-        let x = rect.left() + i as f32 * step_x;
-        let y = rect.bottom() - pad_y - norm * usable_height;
-        points.push(Pos2::new(x, y));
-    }
-
-    // Optional translucent fill polygon underneath the wave
-    if fill_alpha > 0 && points.len() >= 2 {
-        let mut fill_pts = points.clone();
-        fill_pts.push(Pos2::new(rect.right(), rect.bottom()));
-        fill_pts.push(Pos2::new(rect.left(), rect.bottom()));
-
-        let fill_color =
-            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), fill_alpha);
+    if fill_alpha > 0 {
+        let fill_color = Theme::with_alpha(color, fill_alpha);
+        let mut pts = Vec::with_capacity(data.len() + 2);
+        for (i, &val) in data.iter().enumerate() {
+            let norm = ((val - min_val) / range).clamp(0.0, 1.0);
+            pts.push(Pos2::new(
+                rect.left() + i as f32 * step_x,
+                rect.bottom() - pad_y - norm * usable_height,
+            ));
+        }
+        pts.push(Pos2::new(rect.right(), rect.bottom()));
+        pts.push(Pos2::new(rect.left(), rect.bottom()));
         painter.add(egui::epaint::PathShape::convex_polygon(
-            fill_pts,
+            pts,
             fill_color,
             Stroke::NONE,
         ));
     }
 
-    // Main stroke
-    for i in 0..points.len() - 1 {
-        painter.line_segment([points[i], points[i + 1]], Stroke::new(1.8, color));
+    let mut prev: Option<Pos2> = None;
+    for (i, &val) in data.iter().enumerate() {
+        let norm = ((val - min_val) / range).clamp(0.0, 1.0);
+        let pt = Pos2::new(
+            rect.left() + i as f32 * step_x,
+            rect.bottom() - pad_y - norm * usable_height,
+        );
+        if let Some(p0) = prev {
+            painter.line_segment([p0, pt], Stroke::new(1.75, color));
+        }
+        prev = Some(pt);
     }
 }

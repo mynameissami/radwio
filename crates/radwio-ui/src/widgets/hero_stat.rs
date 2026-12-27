@@ -1,7 +1,18 @@
-use crate::icons::Icons;
-use crate::theme::{Theme, ThemeMode};
-use crate::widgets::sparkline::draw_sparkline;
+use crate::icons::{self, Icons};
+use crate::theme::Theme;
+use crate::widgets::card::{SP_12, SP_4, SP_8};
+use crate::widgets::sparkline::draw_labeled_sparkline;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Ui};
+
+/// Optional real time-series mini-chart attached to a KPI card.
+/// Static or flat counters pass `None` so meaningless flat bars are never rendered.
+pub struct SparklineSpec<'a> {
+    pub data: &'a [f32],
+    pub color: Color32,
+    pub min_label: String,
+    pub max_label: String,
+    pub last_label: String,
+}
 
 pub struct HeroStatTile;
 
@@ -12,109 +23,94 @@ impl HeroStatTile {
         icon: &str,
         label: &str,
         value: &str,
-        delta_text: &str,
-        delta_direction: Option<bool>,
-        sparkline_color: Color32,
-        sparkline_data: &[f32],
+        value_color: Option<Color32>,
+        subtitle: &str,
+        tooltip: Option<&str>,
+        min_height: f32,
+        spark: Option<SparklineSpec<'_>>,
     ) {
         let p = Theme::p();
-        let is_light = Theme::mode() == ThemeMode::Light;
-        let (tile_bg, tile_border, icon_tint) = if is_light {
-            (
-                Color32::from_rgba_unmultiplied(
-                    sparkline_color.r(),
-                    sparkline_color.g(),
-                    sparkline_color.b(),
-                    28,
-                ),
-                Color32::from_rgba_unmultiplied(
-                    sparkline_color.r(),
-                    sparkline_color.g(),
-                    sparkline_color.b(),
-                    110,
-                ),
-                sparkline_color,
-            )
-        } else {
-            (p.bg_raised, p.border, p.text_primary)
-        };
+        let val_col = value_color.unwrap_or(p.text_primary);
+        let pad = SP_12;
+        let target_w = ui.available_width().max(1.0);
+        let inner_w = (target_w - pad * 2.0).max(1.0);
+        let inner_h = (min_height - pad * 2.0).max(0.0);
 
-        Frame::new()
+        let resp = Frame::new()
             .fill(p.bg_card)
             .stroke(Stroke::new(1.0, p.border))
             .corner_radius(10)
-            .inner_margin(Margin::same(12))
+            .inner_margin(Margin::same(pad as i8))
             .show(ui, |ui| {
-                // Consistent card height keeps hero tiles aligned across a row.
-                ui.set_min_size(egui::Vec2::new(ui.available_width(), 104.0));
+                ui.set_min_size(egui::Vec2::new(inner_w, inner_h));
+                ui.set_width(inner_w);
 
                 ui.horizontal(|ui| {
-                    // Monochrome dark-black in Dark Mode; vibrant tinted accent tile in Light Mode
+                    // Calm semantic-neutral icon box across all KPI cards
                     Frame::new()
-                        .fill(tile_bg)
-                        .stroke(Stroke::new(1.0, tile_border))
-                        .corner_radius(7)
-                        .inner_margin(Margin::same(5))
+                        .fill(p.bg_raised)
+                        .stroke(Stroke::new(1.0, p.border_subtle))
+                        .corner_radius(6)
+                        .inner_margin(Margin::same(SP_4 as i8))
                         .show(ui, |ui| {
-                            Icons::show_icon_box(
+                            Icons::show(
                                 ui,
-                                icon,
-                                16.0,
-                                icon_tint,
-                                Color32::TRANSPARENT,
-                                0,
+                                Icons::glyph_for_key(icon),
+                                icons::SIZE_SM,
+                                p.text_secondary,
                             );
                         });
-                    ui.add_space(6.0);
+                    ui.add_space(SP_8);
 
                     ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add(
                             egui::Label::new(
-                                RichText::new(label).size(10.5).color(p.text_secondary),
+                                RichText::new(label).size(12.0).color(p.text_secondary),
                             )
                             .truncate(),
                         );
                         ui.label(
                             RichText::new(value)
-                                .size(18.0)
+                                .size(20.0)
                                 .strong()
                                 .family(egui::FontFamily::Monospace)
-                                .color(p.text_primary),
+                                .color(val_col),
                         );
                     });
                 });
 
-                ui.add_space(4.0);
+                ui.add_space(SP_4);
 
-                // Delta + subtitle below the value (reserve line for alignment)
-                ui.horizontal(|ui| {
-                    ui.set_min_height(14.0);
-                    let delta_col = match delta_direction {
-                        Some(true) => {
-                            Icons::draw_delta_arrow(ui, true, p.accent_green);
-                            p.accent_green
-                        }
-                        Some(false) => {
-                            Icons::draw_delta_arrow(ui, false, p.accent_purple);
-                            p.accent_purple
-                        }
-                        None => p.text_secondary,
-                    };
-                    if !delta_text.is_empty() {
-                        ui.add(
-                            egui::Label::new(RichText::new(delta_text).size(10.0).color(delta_col))
-                                .truncate(),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(if subtitle.is_empty() { " " } else { subtitle })
+                            .size(12.0)
+                            .color(p.text_muted),
+                    )
+                    .truncate(),
+                );
+
+                if let Some(s) = spark {
+                    if s.data.len() >= 2 {
+                        ui.add_space(SP_4);
+                        let w = ui.available_width().max(72.0);
+                        draw_labeled_sparkline(
+                            ui,
+                            w,
+                            20.0,
+                            s.color,
+                            s.data,
+                            &s.min_label,
+                            &s.max_label,
+                            &s.last_label,
                         );
-                    } else {
-                        ui.label(RichText::new(" ").size(10.0).color(p.text_secondary));
                     }
-                });
-
-                ui.add_space(6.0);
-
-                // Sparkline wave graphs retain their distinct series colors
-                let w = ui.available_width().max(60.0);
-                draw_sparkline(ui, w, 18.0, sparkline_color, 35, sparkline_data);
+                }
             });
+
+        if let Some(tip) = tooltip {
+            resp.response.on_hover_text(tip);
+        }
     }
 }

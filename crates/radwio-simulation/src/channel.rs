@@ -18,6 +18,8 @@ pub struct SimulationConfig {
     pub regional_band: RegionalBand,
     #[serde(default)]
     pub enforce_duty_cycle: bool,
+    #[serde(default)]
+    pub sim_duration_limit_ms: Option<u64>,
 }
 
 impl Default for SimulationConfig {
@@ -35,6 +37,7 @@ impl Default for SimulationConfig {
             max_hops: 3,
             regional_band: RegionalBand::EU868,
             enforce_duty_cycle: false,
+            sim_duration_limit_ms: None,
         }
     }
 }

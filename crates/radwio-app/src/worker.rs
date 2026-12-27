@@ -31,6 +31,7 @@ pub enum WorkerCommand {
         seed: u64,
         source: DataSource,
         packets: Option<Vec<Packet>>,
+        topology: Option<NetworkTopology>,
     },
     LoadExperiment(Uuid),
     UpdateExperimentNotes {
@@ -66,6 +67,11 @@ pub enum WorkerCommand {
         regional_band: String,
         antenna_verified: bool,
     },
+    SaveTopologyLayout(SavedTopologyLayout),
+    DeleteTopologyLayout(Uuid),
+    RefreshTopologyLayouts,
+    SaveRegisteredHardwareDevice(RegisteredHardwareDevice),
+    DeleteRegisteredHardwareDevice(Uuid),
     CheckForUpdates,
 }
 
@@ -107,6 +113,9 @@ pub enum WorkerResponse {
         error: Option<String>,
     },
     HardwareRxPackets(Vec<Packet>),
+    TopologyLayoutsList(Vec<SavedTopologyLayout>),
+    ExperimentTopologies(HashMap<Uuid, NetworkTopology>),
+    RegisteredDevicesList(Vec<RegisteredHardwareDevice>),
     UpdateCheckResult(Result<Option<crate::updates::UpdateInfo>, String>),
     Error(String),
 }
@@ -940,6 +949,15 @@ impl SimulationWorker {
             if let Ok(pds) = repo.list_power_datasets() {
                 let _ = tx_resp.send(WorkerResponse::PowerDatasetsList(pds));
             }
+            if let Ok(layouts) = repo.list_topology_layouts() {
+                let _ = tx_resp.send(WorkerResponse::TopologyLayoutsList(layouts));
+            }
+            if let Ok(exp_topos) = repo.list_experiment_topologies() {
+                let _ = tx_resp.send(WorkerResponse::ExperimentTopologies(exp_topos));
+            }
+            if let Ok(devs) = repo.list_registered_hardware_devices() {
+                let _ = tx_resp.send(WorkerResponse::RegisteredDevicesList(devs));
+            }
 
             let build_sim_update = |eng: &SimulationEngine| -> WorkerResponse {
                 let node_counters = eng
@@ -1034,8 +1052,10 @@ impl SimulationWorker {
                         seed,
                         source,
                         packets,
+                        topology,
                     } => {
                         let packets_to_save = packets.as_deref().unwrap_or(&engine.packet_history);
+                        let topo_to_save = topology.as_ref().unwrap_or(&engine.topology);
                         let mut exp = Experiment::new(name, description, seed);
                         exp.source_type = source;
                         exp.total_packets = packets_to_save.len() as u64;
@@ -1055,7 +1075,7 @@ impl SimulationWorker {
                             )));
                             continue;
                         }
-                        if let Err(e) = repo.save_topology(&exp.id, &engine.topology) {
+                        if let Err(e) = repo.save_topology(&exp.id, topo_to_save) {
                             let _ = tx_resp.send(WorkerResponse::Error(format!(
                                 "Failed to save topology: {:?}",
                                 e
@@ -1073,6 +1093,9 @@ impl SimulationWorker {
                         let _ = tx_resp.send(WorkerResponse::ExperimentSaved(exp));
                         if let Ok(list) = repo.list_experiments() {
                             let _ = tx_resp.send(WorkerResponse::ExperimentsList(list));
+                        }
+                        if let Ok(exp_topos) = repo.list_experiment_topologies() {
+                            let _ = tx_resp.send(WorkerResponse::ExperimentTopologies(exp_topos));
                         }
                     }
                     WorkerCommand::LoadExperiment(id) => match repo.get_experiment(&id) {
@@ -1151,6 +1174,51 @@ impl SimulationWorker {
                             )));
                         } else if let Ok(list) = repo.list_power_datasets() {
                             let _ = tx_resp.send(WorkerResponse::PowerDatasetsList(list));
+                        }
+                    }
+                    WorkerCommand::SaveTopologyLayout(layout) => {
+                        if let Err(e) = repo.save_topology_layout(&layout) {
+                            let _ = tx_resp.send(WorkerResponse::Error(format!(
+                                "Failed to save topology layout: {:?}",
+                                e
+                            )));
+                        } else if let Ok(list) = repo.list_topology_layouts() {
+                            let _ = tx_resp.send(WorkerResponse::TopologyLayoutsList(list));
+                        }
+                    }
+                    WorkerCommand::DeleteTopologyLayout(id) => {
+                        if let Err(e) = repo.delete_topology_layout(&id) {
+                            let _ = tx_resp.send(WorkerResponse::Error(format!(
+                                "Failed to delete topology layout: {:?}",
+                                e
+                            )));
+                        } else if let Ok(list) = repo.list_topology_layouts() {
+                            let _ = tx_resp.send(WorkerResponse::TopologyLayoutsList(list));
+                        }
+                    }
+                    WorkerCommand::RefreshTopologyLayouts => {
+                        if let Ok(list) = repo.list_topology_layouts() {
+                            let _ = tx_resp.send(WorkerResponse::TopologyLayoutsList(list));
+                        }
+                    }
+                    WorkerCommand::SaveRegisteredHardwareDevice(device) => {
+                        if let Err(e) = repo.save_registered_hardware_device(&device) {
+                            let _ = tx_resp.send(WorkerResponse::Error(format!(
+                                "Failed to save hardware device record: {:?}",
+                                e
+                            )));
+                        } else if let Ok(list) = repo.list_registered_hardware_devices() {
+                            let _ = tx_resp.send(WorkerResponse::RegisteredDevicesList(list));
+                        }
+                    }
+                    WorkerCommand::DeleteRegisteredHardwareDevice(id) => {
+                        if let Err(e) = repo.delete_registered_hardware_device(&id) {
+                            let _ = tx_resp.send(WorkerResponse::Error(format!(
+                                "Failed to delete hardware device record: {:?}",
+                                e
+                            )));
+                        } else if let Ok(list) = repo.list_registered_hardware_devices() {
+                            let _ = tx_resp.send(WorkerResponse::RegisteredDevicesList(list));
                         }
                     }
                     WorkerCommand::CheckForUpdates => {

@@ -60,15 +60,24 @@ impl HardwareView {
         ui.vertical(|ui| {
             // Page header
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("Hardware Interface")
                         .size(20.0)
                         .strong()
                         .color(p.text_primary),
                 );
+                ui.add_space(6.0);
                 // Show connection state pill
-                status_pill(ui, connection_state.label(), if connection_state.is_healthy() { Status::Ok } else { Status::Neutral });
+                status_pill(
+                    ui,
+                    connection_state.label(),
+                    if connection_state.is_healthy() {
+                        Status::Ok
+                    } else {
+                        Status::Neutral
+                    },
+                );
             });
             ui.label(
                 RichText::new(
@@ -193,7 +202,7 @@ impl HardwareView {
                             Some("Real host OS device discovery (/sys/class/tty)"),
                         );
 
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new("Detected Ports:")
                                     .size(12.5)
@@ -226,14 +235,16 @@ impl HardwareView {
                         ui.add_space(6.0);
 
                         ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.spacing_mut().item_spacing.y = 8.0;
                             ui.label(RichText::new("Device Path").size(13.0).color(p.text_secondary));
+                            let path_w = (ui.available_width() * 0.35).clamp(140.0, 260.0);
                             ui.add_enabled(
                                 !connection_state.is_healthy(),
                                 egui::TextEdit::singleline(port_name)
                                     .hint_text("Type port path or Scan")
-                                    .desired_width(180.0),
+                                    .desired_width(path_w),
                             );
-                            ui.add_space(8.0);
                             ui.label(RichText::new("Baud").size(13.0).color(p.text_secondary));
                             egui::ComboBox::from_id_salt("hw_baud_cb")
                                 .selected_text(format!("{}", *baud_rate))
@@ -242,7 +253,6 @@ impl HardwareView {
                                         ui.selectable_value(baud_rate, b, format!("{}", b));
                                     }
                                 });
-                            ui.add_space(8.0);
                             ui.label(RichText::new("Profile").size(13.0).color(p.text_secondary));
                             egui::ComboBox::from_id_salt("hw_profile_cb")
                                 .selected_text(device_profile.label())
@@ -256,7 +266,6 @@ impl HardwareView {
                                         }
                                     }
                                 });
-                            ui.add_space(8.0);
 
                             // Connection toggle shows differently based on state
                             match connection_state {
@@ -456,15 +465,21 @@ impl HardwareView {
                         ui.add_space(6.0);
 
                         // Manual Command Input with live safety classification
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.spacing_mut().item_spacing.y = 8.0;
+                            let input_w = (ui.available_width() * 0.45).clamp(180.0, 360.0);
                             ui.add(
                                 egui::TextEdit::singleline(command_input)
                                     .hint_text("Enter AT command (e.g. AT+VER)")
-                                    .desired_width(240.0),
+                                    .desired_width(input_w),
                             );
 
                             let raw_lora_blocked = !effective_caps.supports_raw_lora_test
-                                && command_input.trim().to_ascii_uppercase().starts_with("AT+TEST");
+                                && command_input
+                                    .trim()
+                                    .to_ascii_uppercase()
+                                    .starts_with("AT+TEST");
                             let (safety, _desc) = classify_wio_e5_command(command_input);
                             let st = match safety {
                                 CommandSafety::ReadOnlyInfo | CommandSafety::ReadOnlyConfig => {
@@ -500,16 +515,11 @@ impl HardwareView {
                                 }
                             }
 
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add_enabled_ui(!active_logs.is_empty(), |ui| {
-                                        if secondary_button(ui, "Clear Log").clicked() {
-                                            *on_clear_logs = true;
-                                        }
-                                    });
-                                },
-                            );
+                            ui.add_enabled_ui(!active_logs.is_empty(), |ui| {
+                                if secondary_button(ui, "Clear Log").clicked() {
+                                    *on_clear_logs = true;
+                                }
+                            });
                         });
 
                         // Explicit user confirmation prompt for guarded config / RF TX commands

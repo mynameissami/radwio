@@ -626,6 +626,417 @@ impl RttStats {
     }
 }
 
+/// Explicit missing/availability classification for telemetry & link metrics (Phase 3.5).
+/// Ensures missing values display as `Not measured` / `Unknown` rather than fabricated zeros.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum MetricAvailability<T> {
+    Available(T),
+    Simulated(T),
+    NotMeasured,
+    Unsupported,
+    Stale,
+    Unknown,
+}
+
+impl<T> MetricAvailability<T> {
+    pub fn value(&self) -> Option<&T> {
+        match self {
+            Self::Available(v) | Self::Simulated(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn state_label(&self) -> &'static str {
+        match self {
+            Self::Available(_) => "Available",
+            Self::Simulated(_) => "Simulated",
+            Self::NotMeasured => "Not measured",
+            Self::Unsupported => "Unsupported",
+            Self::Stale => "Stale",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LinkQualityStatus {
+    Good,
+    Degraded,
+    Poor,
+    Inactive,
+    #[default]
+    Unknown,
+}
+
+impl LinkQualityStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Good => "Good",
+            Self::Degraded => "Degraded",
+            Self::Poor => "Poor",
+            Self::Inactive => "Inactive",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+/// Configurable thresholds adjusted for active radio sensitivity and staleness window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkQualityThresholds {
+    pub good_pdr_pct: f64,
+    pub degraded_pdr_pct: f64,
+    pub good_snr_margin_db: f32,
+    pub degraded_snr_margin_db: f32,
+    pub good_rssi_above_sens_db: f32,
+    pub degraded_rssi_above_sens_db: f32,
+    pub stale_timeout_ms: u64,
+}
+
+impl Default for LinkQualityThresholds {
+    fn default() -> Self {
+        Self {
+            good_pdr_pct: 90.0,
+            degraded_pdr_pct: 60.0,
+            good_snr_margin_db: 2.0,
+            degraded_snr_margin_db: -6.0,
+            good_rssi_above_sens_db: 18.0,
+            degraded_rssi_above_sens_db: 6.0,
+            stale_timeout_ms: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkMeasurementSample {
+    pub timestamp_ms: u64,
+    pub rssi_dbm: Option<f32>,
+    pub snr_db: Option<f32>,
+    pub delivered: bool,
+    pub latency_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DirectionalLinkMetrics {
+    pub link_id: Option<LinkId>,
+    pub source: Option<DataSource>,
+    pub tx_count: u64,
+    pub rx_count: u64,
+    pub lost_count: u64,
+    pub collided_count: u64,
+    pub pdr_pct: Option<f64>,
+    pub packet_loss_pct: Option<f64>,
+    pub avg_rssi_dbm: Option<f32>,
+    pub avg_snr_db: Option<f32>,
+    pub last_rssi_dbm: Option<f32>,
+    pub last_snr_db: Option<f32>,
+    pub avg_latency_ms: Option<f64>,
+    pub last_packet_id: Option<PacketId>,
+    pub last_seen_ms: Option<u64>,
+    pub quality_status: LinkQualityStatus,
+    pub is_stale: bool,
+    pub history: Vec<LinkMeasurementSample>,
+}
+
+impl DirectionalLinkMetrics {
+    pub fn evaluate_quality(
+        &self,
+        metric: LinkQualityMetric,
+        link_active: bool,
+        sens_threshold_dbm: f32,
+        now_ms: u64,
+        thresholds: &LinkQualityThresholds,
+    ) -> (LinkQualityStatus, bool) {
+        if !link_active {
+            return (LinkQualityStatus::Inactive, false);
+        }
+        if self.tx_count == 0 && self.rx_count == 0 {
+            return (LinkQualityStatus::Unknown, false);
+        }
+        let is_stale = self
+            .last_seen_ms
+            .is_some_and(|ts| now_ms.saturating_sub(ts) > thresholds.stale_timeout_ms);
+
+        let status = match metric {
+            LinkQualityMetric::Pdr => match self.pdr_pct {
+                Some(pdr) if pdr >= thresholds.good_pdr_pct => LinkQualityStatus::Good,
+                Some(pdr) if pdr >= thresholds.degraded_pdr_pct => LinkQualityStatus::Degraded,
+                Some(_) => LinkQualityStatus::Poor,
+                None => LinkQualityStatus::Unknown,
+            },
+            LinkQualityMetric::PacketLoss => match self.packet_loss_pct {
+                Some(loss) if loss <= (100.0 - thresholds.good_pdr_pct) => LinkQualityStatus::Good,
+                Some(loss) if loss <= (100.0 - thresholds.degraded_pdr_pct) => {
+                    LinkQualityStatus::Degraded
+                }
+                Some(_) => LinkQualityStatus::Poor,
+                None => LinkQualityStatus::Unknown,
+            },
+            LinkQualityMetric::Rssi => match self.avg_rssi_dbm {
+                Some(rssi) if rssi >= sens_threshold_dbm + thresholds.good_rssi_above_sens_db => {
+                    LinkQualityStatus::Good
+                }
+                Some(rssi)
+                    if rssi >= sens_threshold_dbm + thresholds.degraded_rssi_above_sens_db =>
+                {
+                    LinkQualityStatus::Degraded
+                }
+                Some(_) => LinkQualityStatus::Poor,
+                None => LinkQualityStatus::Unknown,
+            },
+            LinkQualityMetric::Snr => match self.avg_snr_db {
+                Some(snr) if snr >= thresholds.good_snr_margin_db => LinkQualityStatus::Good,
+                Some(snr) if snr >= thresholds.degraded_snr_margin_db => {
+                    LinkQualityStatus::Degraded
+                }
+                Some(_) => LinkQualityStatus::Poor,
+                None => LinkQualityStatus::Unknown,
+            },
+        };
+        (status, is_stale)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NodeSignalSummary {
+    pub last_seen_ms: Option<u64>,
+    pub avg_rssi_dbm: Option<f32>,
+    pub avg_snr_db: Option<f32>,
+    pub pdr_pct: Option<f64>,
+    pub loss_pct: Option<f64>,
+    pub forwarded_count: u64,
+    pub forwarding_success_rate_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LinkAnalyticsSnapshot {
+    pub directional: BTreeMap<LinkId, DirectionalLinkMetrics>,
+    pub per_node_signal: BTreeMap<NodeId, NodeSignalSummary>,
+    pub missing_sequence_count: u64,
+}
+
+impl LinkAnalyticsSnapshot {
+    pub fn compute(
+        topology: &NetworkTopology,
+        packets: &[Packet],
+        events: &[SimulationEventRecord],
+        metric: LinkQualityMetric,
+        expected_source: DataSource,
+        now_ms: u64,
+        thresholds: &LinkQualityThresholds,
+    ) -> Self {
+        type LinkAccTuple = (Vec<f32>, Vec<f32>, Vec<f64>, DirectionalLinkMetrics);
+        let mut dir_acc: BTreeMap<LinkId, LinkAccTuple> = BTreeMap::new();
+
+        for link in &topology.links {
+            let lid = link.id();
+            dir_acc.entry(lid).or_insert_with(|| {
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    DirectionalLinkMetrics {
+                        link_id: Some(lid),
+                        source: None,
+                        ..Default::default()
+                    },
+                )
+            });
+        }
+
+        // Accumulate per-node outgoing/incoming sequence tracking
+        let mut node_seqs: BTreeMap<NodeId, BTreeSet<u32>> = BTreeMap::new();
+        let mut node_rssi: BTreeMap<NodeId, Vec<f32>> = BTreeMap::new();
+        let mut node_snr: BTreeMap<NodeId, Vec<f32>> = BTreeMap::new();
+        let mut node_tx: BTreeMap<NodeId, u64> = BTreeMap::new();
+        let mut node_rx_delivered: BTreeMap<NodeId, u64> = BTreeMap::new();
+        let mut node_last_seen: BTreeMap<NodeId, u64> = BTreeMap::new();
+
+        for pkt in packets {
+            if pkt.source != expected_source {
+                continue;
+            }
+            let src = pkt.header.source_id;
+            let dst = pkt.header.destination_id;
+            let lid = LinkId::new(src, dst);
+
+            let entry = dir_acc.entry(lid).or_insert_with(|| {
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    DirectionalLinkMetrics {
+                        link_id: Some(lid),
+                        source: Some(pkt.source),
+                        ..Default::default()
+                    },
+                )
+            });
+            entry.3.source = Some(pkt.source);
+            entry.3.tx_count += 1;
+            entry.3.last_packet_id = Some(pkt.id);
+
+            let ts = pkt.completed_at_ms.unwrap_or(pkt.created_at_ms);
+            entry.3.last_seen_ms = Some(entry.3.last_seen_ms.map_or(ts, |prev| prev.max(ts)));
+
+            *node_tx.entry(src).or_insert(0) += 1;
+            node_seqs
+                .entry(src)
+                .or_default()
+                .insert(pkt.header.sequence_number);
+            node_last_seen
+                .entry(src)
+                .and_modify(|prev| *prev = (*prev).max(ts))
+                .or_insert(ts);
+            node_last_seen
+                .entry(dst)
+                .and_modify(|prev| *prev = (*prev).max(ts))
+                .or_insert(ts);
+
+            let mut delivered = false;
+            let mut latency_ms = None;
+            match pkt.status {
+                PacketStatus::Delivered => {
+                    entry.3.rx_count += 1;
+                    *node_rx_delivered.entry(src).or_insert(0) += 1;
+                    delivered = true;
+                    if let (Some(start), Some(end)) =
+                        (pkt.transmission_start_ms, pkt.completed_at_ms)
+                    {
+                        let lat = end.saturating_sub(start) as f64;
+                        latency_ms = Some(lat);
+                        entry.2.push(lat);
+                    }
+                }
+                PacketStatus::Lost => entry.3.lost_count += 1,
+                PacketStatus::Collided => entry.3.collided_count += 1,
+                PacketStatus::Created | PacketStatus::Transmitting => {}
+            }
+
+            if let Some(rssi) = pkt.rssi_dbm {
+                entry.0.push(rssi);
+                entry.3.last_rssi_dbm = Some(rssi);
+                node_rssi.entry(src).or_default().push(rssi);
+            }
+            if let Some(snr) = pkt.snr_db {
+                entry.1.push(snr);
+                entry.3.last_snr_db = Some(snr);
+                node_snr.entry(src).or_default().push(snr);
+            }
+
+            if entry.3.history.len() >= 64 {
+                entry.3.history.remove(0);
+            }
+            entry.3.history.push(LinkMeasurementSample {
+                timestamp_ms: ts,
+                rssi_dbm: pkt.rssi_dbm,
+                snr_db: pkt.snr_db,
+                delivered,
+                latency_ms,
+            });
+        }
+
+        let missing_sequence_count = node_seqs
+            .values()
+            .map(|seqs| {
+                if let (Some(&first), Some(&last)) = (seqs.first(), seqs.last()) {
+                    let span = (last.saturating_sub(first) + 1) as usize;
+                    span.saturating_sub(seqs.len()) as u64
+                } else {
+                    0
+                }
+            })
+            .sum();
+
+        let mut per_node_forwards: BTreeMap<NodeId, u64> = BTreeMap::new();
+        for ev in events {
+            if ev.source_category != expected_source {
+                continue;
+            }
+            if let SimulationEvent::PacketForwarded { via_relay, .. } = ev.event {
+                *per_node_forwards.entry(via_relay).or_insert(0) += 1;
+            }
+        }
+
+        let avg_f32 = |v: &[f32]| -> Option<f32> {
+            if v.is_empty() {
+                None
+            } else {
+                Some(v.iter().sum::<f32>() / v.len() as f32)
+            }
+        };
+        let avg_f64 = |v: &[f64]| -> Option<f64> {
+            if v.is_empty() {
+                None
+            } else {
+                Some(v.iter().sum::<f64>() / v.len() as f64)
+            }
+        };
+
+        let mut directional = BTreeMap::new();
+        for (lid, (rssis, snrs, lats, mut m)) in dir_acc {
+            if m.tx_count > 0 {
+                let pdr = (m.rx_count as f64 / m.tx_count as f64) * 100.0;
+                let loss = ((m.lost_count + m.collided_count) as f64 / m.tx_count as f64) * 100.0;
+                m.pdr_pct = Some(pdr.clamp(0.0, 100.0));
+                m.packet_loss_pct = Some(loss.clamp(0.0, 100.0));
+            }
+            m.avg_rssi_dbm = avg_f32(&rssis);
+            m.avg_snr_db = avg_f32(&snrs);
+            m.avg_latency_ms = avg_f64(&lats);
+
+            let topo_link_active = topology.get_link(lid).is_none_or(|l| l.active);
+            let sens_dbm = topology
+                .get_node(lid.destination)
+                .or_else(|| topology.get_node(lid.source))
+                .map_or(-123.0, |n| match n.radio_config.spreading_factor {
+                    SpreadingFactor::SF7 => -123.0,
+                    SpreadingFactor::SF8 => -126.0,
+                    SpreadingFactor::SF9 => -129.0,
+                    SpreadingFactor::SF10 => -132.0,
+                    SpreadingFactor::SF11 => -134.5,
+                    SpreadingFactor::SF12 => -137.0,
+                });
+
+            let (qual, stale) =
+                m.evaluate_quality(metric, topo_link_active, sens_dbm, now_ms, thresholds);
+            m.quality_status = qual;
+            m.is_stale = stale;
+            directional.insert(lid, m);
+        }
+
+        let mut per_node_signal = BTreeMap::new();
+        for &node_id in topology.nodes.keys() {
+            let tx = node_tx.get(&node_id).copied().unwrap_or(0);
+            let rx = node_rx_delivered.get(&node_id).copied().unwrap_or(0);
+            let forwards = per_node_forwards.get(&node_id).copied().unwrap_or(0);
+            let pdr_pct = if tx > 0 {
+                Some((rx as f64 / tx as f64) * 100.0)
+            } else {
+                None
+            };
+            let loss_pct = pdr_pct.map(|p| (100.0 - p).clamp(0.0, 100.0));
+            per_node_signal.insert(
+                node_id,
+                NodeSignalSummary {
+                    last_seen_ms: node_last_seen.get(&node_id).copied(),
+                    avg_rssi_dbm: node_rssi.get(&node_id).and_then(|v| avg_f32(v)),
+                    avg_snr_db: node_snr.get(&node_id).and_then(|v| avg_f32(v)),
+                    pdr_pct,
+                    loss_pct,
+                    forwarded_count: forwards,
+                    forwarding_success_rate_pct: None,
+                },
+            );
+        }
+
+        Self {
+            directional,
+            per_node_signal,
+            missing_sequence_count,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -964,5 +1375,82 @@ mod tests {
         assert_eq!(stats.avg_ms, Some(20.0));
         assert_eq!(stats.p50_ms, Some(20.0));
         assert!(stats.std_dev_ms.unwrap() > 8.0);
+    }
+
+    #[test]
+    fn test_directional_link_analytics_preserves_asymmetry_and_missing_values() {
+        let topo = NetworkTopology::create_default_star();
+        let cfg = RadioConfiguration::default();
+
+        // A -> GW succeeds with RSSI/SNR; reverse direction GW -> A has zero traffic
+        let mut p1 = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            1,
+            "ping",
+            &cfg,
+            1000,
+            DataSource::Hardware,
+        );
+        p1.status = PacketStatus::Delivered;
+        p1.transmission_start_ms = Some(1000);
+        p1.completed_at_ms = Some(1045);
+        p1.rssi_dbm = Some(-88.0);
+        p1.snr_db = Some(6.5);
+
+        // Missing RSSI/SNR stays None rather than fabricating 0 dBm
+        let mut p2 = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            3, // gap: seq 2 missing
+            "ping2",
+            &cfg,
+            2000,
+            DataSource::Hardware,
+        );
+        p2.status = PacketStatus::Lost;
+
+        // Simulation packet must NOT leak into Hardware snapshot
+        let mut sim_pkt = Packet::new(
+            NodeId(1),
+            NodeId(2),
+            1,
+            "sim",
+            &cfg,
+            2500,
+            DataSource::Simulation,
+        );
+        sim_pkt.status = PacketStatus::Delivered;
+        sim_pkt.rssi_dbm = Some(-50.0);
+
+        let snap = LinkAnalyticsSnapshot::compute(
+            &topo,
+            &[p1, p2, sim_pkt],
+            &[],
+            LinkQualityMetric::Pdr,
+            DataSource::Hardware,
+            200_000,
+            &LinkQualityThresholds::default(),
+        );
+
+        let fwd = snap
+            .directional
+            .get(&LinkId::new(NodeId(2), NodeId(1)))
+            .expect("2->1 exists");
+        assert_eq!(fwd.tx_count, 2);
+        assert_eq!(fwd.rx_count, 1);
+        assert_eq!(fwd.lost_count, 1);
+        assert_eq!(fwd.pdr_pct, Some(50.0));
+        assert_eq!(fwd.packet_loss_pct, Some(50.0));
+        assert_eq!(fwd.avg_rssi_dbm, Some(-88.0));
+        assert_eq!(fwd.avg_snr_db, Some(6.5));
+        assert_eq!(fwd.quality_status, LinkQualityStatus::Poor);
+        assert!(fwd.is_stale, "200s > 120s stale timeout");
+
+        // Reverse link 1->2 was never measured in Hardware (sim packet filtered out)
+        assert!(!snap
+            .directional
+            .contains_key(&LinkId::new(NodeId(1), NodeId(2))));
+        assert_eq!(snap.missing_sequence_count, 1);
     }
 }

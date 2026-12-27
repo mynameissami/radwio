@@ -26,6 +26,7 @@ impl ExperimentsView {
         on_save_notes: &mut Option<(Uuid, String)>,
         compare_a: &mut Option<Uuid>,
         compare_b: &mut Option<Uuid>,
+        experiment_topologies: &std::collections::HashMap<Uuid, NetworkTopology>,
     ) {
         let p = Theme::p();
         ui.vertical(|ui| {
@@ -234,6 +235,33 @@ impl ExperimentsView {
                                         }
                                         ui.end_row();
                                     }
+
+                                    // Topology Snapshot comparison (Phase 8.3)
+                                    ui.label(
+                                        RichText::new("Topology Snapshot")
+                                            .size(12.0)
+                                            .color(p.text_secondary),
+                                    );
+                                    for run_opt in [run_a, run_b] {
+                                        let v = run_opt
+                                            .and_then(|e| experiment_topologies.get(&e.id))
+                                            .map(|t| {
+                                                let kind = if t.is_mesh { "Mesh" } else { "Star" };
+                                                format!(
+                                                    "{kind} · {} nodes · {} links",
+                                                    t.nodes.len(),
+                                                    t.links.len()
+                                                )
+                                            })
+                                            .unwrap_or_else(|| "Not recorded".to_string());
+                                        ui.label(
+                                            RichText::new(v)
+                                                .family(egui::FontFamily::Monospace)
+                                                .size(12.0)
+                                                .color(p.text_primary),
+                                        );
+                                    }
+                                    ui.end_row();
                                 });
                         });
                         ui.add_space(10.0);

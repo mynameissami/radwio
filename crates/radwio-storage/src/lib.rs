@@ -98,6 +98,52 @@ mod tests {
             .expect("Experiment exists");
         assert_eq!(refreshed.notes, "Lab bench verified @ AS923");
 
+        // Named topology layouts CRUD
+        let layout = SavedTopologyLayout {
+            id: uuid::Uuid::new_v4(),
+            name: "Campus Rooftop Mesh".to_string(),
+            topology_type: "Mesh".to_string(),
+            topology: NetworkTopology::create_default_mesh(),
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        };
+        repo.save_topology_layout(&layout)
+            .expect("Failed to save topology layout");
+        let layouts = repo
+            .list_topology_layouts()
+            .expect("Failed to list topology layouts");
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(layouts[0].name, "Campus Rooftop Mesh");
+        assert_eq!(layouts[0].topology.nodes.len(), 7);
+        repo.delete_topology_layout(&layout.id)
+            .expect("Failed to delete topology layout");
+        assert!(repo.list_topology_layouts().unwrap().is_empty());
+
+        // Registered hardware device CRUD
+        let dev = RegisteredHardwareDevice {
+            id: uuid::Uuid::new_v4(),
+            port_path: "/dev/ttyUSB0".to_string(),
+            label: "Wio-E5 Bench GW".to_string(),
+            logical_role: NodeRole::Gateway,
+            notes: "Roof antenna feed".to_string(),
+            firmware: Some("4.0.11".to_string()),
+            dev_addr: Some("26:01:27:85".to_string()),
+            dev_eui: None,
+            supports_raw_lora: Some(true),
+            supports_lorawan: Some(true),
+            in_topology: true,
+            assigned_node_id: Some(NodeId(1)),
+            created_at: chrono::Utc::now(),
+            last_seen_at: None,
+        };
+        repo.save_registered_hardware_device(&dev)
+            .expect("save registered device");
+        let devs = repo
+            .list_registered_hardware_devices()
+            .expect("list registered devices");
+        assert_eq!(devs.len(), 1);
+        assert_eq!(devs[0].label, "Wio-E5 Bench GW");
+
         // PPK2 Power Dataset CRUD
         let ds_id = uuid::Uuid::new_v4();
         let pds = SavedPowerDataset {

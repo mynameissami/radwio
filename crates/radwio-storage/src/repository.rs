@@ -459,4 +459,152 @@ impl<'a> ExperimentRepository<'a> {
         )?;
         Ok(())
     }
+
+    pub fn save_topology_layout(&self, layout: &SavedTopologyLayout) -> Result<(), StorageError> {
+        let conn = self.db.connection();
+        let topo_json = serde_json::to_string(&layout.topology)?;
+        conn.execute(
+            r#"
+            INSERT INTO topology_layouts (id, name, topology_type, topology_json, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                topology_type = excluded.topology_type,
+                topology_json = excluded.topology_json,
+                updated_at = excluded.updated_at;
+            "#,
+            params![
+                layout.id.to_string(),
+                layout.name,
+                layout.topology_type,
+                topo_json,
+                layout.created_at.to_rfc3339(),
+                layout.updated_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_topology_layouts(&self) -> Result<Vec<SavedTopologyLayout>, StorageError> {
+        let conn = self.db.connection();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, topology_type, topology_json, created_at, updated_at FROM topology_layouts ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let id_raw: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let topology_type: String = row.get(2)?;
+            let topo_json: String = row.get(3)?;
+            let created_raw: String = row.get(4)?;
+            let updated_raw: String = row.get(5)?;
+            let topology: NetworkTopology = serde_json::from_str(&topo_json)
+                .unwrap_or_else(|_| NetworkTopology::create_default_star());
+            Ok(SavedTopologyLayout {
+                id: Uuid::parse_str(&id_raw).unwrap_or_else(|_| Uuid::new_v4()),
+                name,
+                topology_type,
+                topology,
+                created_at: DateTime::parse_from_rfc3339(&created_raw)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
+                updated_at: DateTime::parse_from_rfc3339(&updated_raw)
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
+            })
+        })?;
+        let mut list = Vec::new();
+        for item in rows {
+            list.push(item?);
+        }
+        Ok(list)
+    }
+
+    pub fn delete_topology_layout(&self, id: &Uuid) -> Result<(), StorageError> {
+        let conn = self.db.connection();
+        conn.execute(
+            "DELETE FROM topology_layouts WHERE id = ?1",
+            params![id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_registered_hardware_device(
+        &self,
+        device: &RegisteredHardwareDevice,
+    ) -> Result<(), StorageError> {
+        let conn = self.db.connection();
+        let json_str = serde_json::to_string(device)?;
+        conn.execute(
+            r#"
+            INSERT INTO registered_hardware_devices (id, port_path, label, record_json, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(id) DO UPDATE SET
+                port_path = excluded.port_path,
+                label = excluded.label,
+                record_json = excluded.record_json,
+                updated_at = excluded.updated_at;
+            "#,
+            params![
+                device.id.to_string(),
+                device.port_path,
+                device.label,
+                json_str,
+                Utc::now().to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_registered_hardware_devices(
+        &self,
+    ) -> Result<Vec<RegisteredHardwareDevice>, StorageError> {
+        let conn = self.db.connection();
+        let mut stmt = conn.prepare(
+            "SELECT record_json FROM registered_hardware_devices ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let json_str: String = row.get(0)?;
+            Ok(serde_json::from_str::<RegisteredHardwareDevice>(&json_str).ok())
+        })?;
+        let mut list = Vec::new();
+        for item in rows {
+            if let Some(dev) = item? {
+                list.push(dev);
+            }
+        }
+        Ok(list)
+    }
+
+    pub fn delete_registered_hardware_device(&self, id: &Uuid) -> Result<(), StorageError> {
+        let conn = self.db.connection();
+        conn.execute(
+            "DELETE FROM registered_hardware_devices WHERE id = ?1",
+            params![id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_experiment_topologies(
+        &self,
+    ) -> Result<std::collections::HashMap<Uuid, NetworkTopology>, StorageError> {
+        let conn = self.db.connection();
+        let mut stmt =
+            conn.prepare("SELECT experiment_id, topology_json FROM topologies ORDER BY id ASC")?;
+        let mut out = std::collections::HashMap::new();
+        let rows = stmt.query_map([], |row| {
+            let exp_raw: String = row.get(0)?;
+            let topo_raw: String = row.get(1)?;
+            Ok((exp_raw, topo_raw))
+        })?;
+        for item in rows {
+            let (exp_raw, topo_raw) = item?;
+            if let (Ok(id), Ok(topo)) = (
+                Uuid::parse_str(&exp_raw),
+                serde_json::from_str::<NetworkTopology>(&topo_raw),
+            ) {
+                out.insert(id, topo);
+            }
+        }
+        Ok(out)
+    }
 }
