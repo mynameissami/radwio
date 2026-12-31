@@ -3,11 +3,10 @@ use crate::theme::Theme;
 use crate::widgets::{
     card::{SP_12, SP_16, SP_8},
     hero_stat::SparklineSpec,
-    DeviceStatusWidget, HeroStatTile, LivePacketStreamWidget, LossDutyWidget,
-    PerformanceMetricsChart, PowerWidget, RecentActivityWidget, TopologyCanvasWidget,
+    DeviceStatusWidget, HeroStatTile, LossDutyWidget, PerformanceMetricsChart, PowerWidget,
+    RecentActivityWidget, TopologyCanvasWidget,
 };
-use egui::{Color32, Ui};
-use egui_extras::{Size, StripBuilder};
+use egui::{Color32, Ui, Vec2};
 use radwio_analytics::{NetworkAnalytics, PacketStats};
 use radwio_domain::prelude::*;
 use radwio_hardware::{DeviceProfile, HardwareLogEntry, SerialPortInfo, WioE5DeviceInfo};
@@ -85,7 +84,18 @@ impl DashboardView {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space(SP_8);
+                // Equal left & right page padding (`SP_12`), reserving scrollbar space cleanly inside ScrollArea.
+                let pad_x = SP_12;
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin {
+                        left: pad_x as i8,
+                        right: pad_x as i8,
+                        top: 0,
+                        bottom: 0,
+                    })
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(SP_12, SP_12);
+                        ui.add_space(SP_8);
 
                 // ── ROW 1: 6 Balanced KPI Cards (zero empty slots, real sparklines only) ──
                 let mut kpis: Vec<KpiSpec> = Vec::with_capacity(6);
@@ -271,7 +281,7 @@ impl DashboardView {
                         label: "RX Responses",
                         value: format!("{rx_resps}"),
                         value_color: None,
-                        subtitle: format!("{err_count} errors"),
+                        subtitle: "UART RX lines".to_string(),
                         tooltip: Some("Parsed UART responses from hardware"),
                         spark_data: Vec::new(),
                         spark_color: p.ok,
@@ -287,8 +297,8 @@ impl DashboardView {
                         subtitle: device_info
                             .dev_addr
                             .as_deref()
-                            .unwrap_or("Unqueried")
-                            .to_string(),
+                            .map(|a| format!("DevAddr: {a}"))
+                            .unwrap_or_else(|| "DevAddr: unqueried".to_string()),
                         tooltip: Some("Reported firmware version from AT+VER"),
                         spark_data: Vec::new(),
                         spark_color: p.series[3],
@@ -350,17 +360,17 @@ impl DashboardView {
                     });
                 }
 
-                // Shared responsive column count across ALL dashboard rows so edges align cleanly.
-                let avail_w = ui.available_width().max(1.0);
-                let cols = if avail_w >= 960.0 {
+                // Shared page width computed ONCE per frame so every row's left & right edges align exactly.
+                let row_w = ui.available_width().max(1.0);
+                let cols = if row_w >= 900.0 {
                     3usize
-                } else if avail_w >= 540.0 {
+                } else if row_w >= 540.0 {
                     2usize
                 } else {
                     1usize
                 };
 
-                Self::render_kpi_grid(ui, &kpis, cols);
+                Self::render_kpi_grid(ui, row_w, &kpis, cols);
 
                 ui.add_space(SP_12);
 
@@ -425,31 +435,15 @@ impl DashboardView {
                     }
                 };
 
-                Self::render_card_row(ui, [0, 1, 2], cols, MID_ROW_HEIGHT, &mut render_row2_card);
+                Self::render_fixed_row(ui, row_w, &[0, 1, 2], cols, MID_ROW_HEIGHT, &mut render_row2_card);
 
                 ui.add_space(SP_12);
 
-                // ── ROW 3: Live Packet Stream | Recent Activity | Power Analysis (exact same 3-col grid) ──
+                // ── ROW 3: Recent Activity | Power Analysis (duplicate Live Packet Stream card removed;
+                // the bottom Packet Stream dock is the single live stream home) ──
+                let row3_cols = cols.min(2);
                 let mut render_row3_card = |ui: &mut Ui, panel: usize| match panel {
                     0 => {
-                        let mut on_view_all = false;
-                        LivePacketStreamWidget::show(
-                            ui,
-                            is_simulation_mode,
-                            packets,
-                            hardware_logs,
-                            BOT_ROW_HEIGHT,
-                            &mut on_view_all,
-                        );
-                        if on_view_all {
-                            *nav_target = if is_simulation_mode {
-                                NavigationSection::PacketAnalyzer
-                            } else {
-                                NavigationSection::Hardware
-                            };
-                        }
-                    }
-                    1 => {
                         RecentActivityWidget::show(
                             ui,
                             is_simulation_mode,
@@ -472,17 +466,37 @@ impl DashboardView {
                     }
                 };
 
-                Self::render_card_row(ui, [0, 1, 2], cols, BOT_ROW_HEIGHT, &mut render_row3_card);
+                Self::render_fixed_row(ui, row_w, &[0, 1], row3_cols, BOT_ROW_HEIGHT, &mut render_row3_card);
 
                 ui.add_space(SP_16);
+                    });
             });
     }
 
-    /// Renders 3 equal-width dashboard cards using `StripBuilder` so column widths derive
-    /// purely from available width with uniform `SP_12` gaps and matching row height.
-    fn render_card_row(
+    /// Computes exact `(x_offset, col_width)` column rects once for a row so left/right edges
+    /// align pixel-identically across rows with uniform `SP_12` gaps.
+    fn compute_row_columns(total_w: f32, cols: usize, gap: f32) -> Vec<(f32, f32)> {
+        let cols = cols.max(1);
+        let total_gap = gap * (cols as f32 - 1.0);
+        let col_w = ((total_w - total_gap) / cols as f32).max(1.0).floor();
+        let mut out = Vec::with_capacity(cols);
+        for i in 0..cols {
+            let x = i as f32 * (col_w + gap);
+            // Snap the last column's right edge flush to `total_w` to absorb rounding residue.
+            let w = if i + 1 == cols {
+                (total_w - x).max(1.0)
+            } else {
+                col_w
+            };
+            out.push((x, w));
+        }
+        out
+    }
+
+    fn render_fixed_row(
         ui: &mut Ui,
-        panels: [usize; 3],
+        total_w: f32,
+        panels: &[usize],
         cols: usize,
         row_height: f32,
         mut render_card: impl FnMut(&mut Ui, usize),
@@ -490,41 +504,33 @@ impl DashboardView {
         let chunks: Vec<&[usize]> = panels.chunks(cols.max(1)).collect();
         let last_idx = chunks.len().saturating_sub(1);
         for (row_idx, chunk) in chunks.into_iter().enumerate() {
-            let n = chunk.len();
-            let avail_w = ui.available_width().max(1.0);
-            ui.push_id(("dash_card_row", row_height.to_bits(), row_idx), |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::Vec2::new(avail_w, row_height),
-                    egui::Layout::top_down(egui::Align::Min),
+            let col_specs = Self::compute_row_columns(total_w, chunk.len(), SP_12);
+            let (row_rect, _) =
+                ui.allocate_exact_size(Vec2::new(total_w, row_height), egui::Sense::hover());
+            for (&(x_off, col_w), &panel) in col_specs.iter().zip(chunk.iter()) {
+                let cell_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(row_rect.left() + x_off, row_rect.top()),
+                    Vec2::new(col_w, row_height),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .id_salt(("dash_cell", row_height.to_bits(), row_idx, panel))
+                        .max_rect(cell_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
                     |ui| {
-                        ui.set_min_height(row_height);
-                        let mut sb = StripBuilder::new(ui).clip(false);
-                        for i in 0..n {
-                            if i > 0 {
-                                sb = sb.size(Size::exact(SP_12));
-                            }
-                            sb = sb.size(Size::remainder());
-                        }
-                        sb.horizontal(|mut strip| {
-                            for (i, &panel) in chunk.iter().enumerate() {
-                                if i > 0 {
-                                    strip.empty();
-                                }
-                                strip.cell(|ui| {
-                                    render_card(ui, panel);
-                                });
-                            }
-                        });
+                        ui.set_min_size(cell_rect.size());
+                        ui.set_max_size(cell_rect.size());
+                        render_card(ui, panel);
                     },
                 );
-            });
+            }
             if row_idx < last_idx {
                 ui.add_space(SP_12);
             }
         }
     }
 
-    fn render_kpi_grid(ui: &mut Ui, specs: &[KpiSpec], cols: usize) {
+    fn render_kpi_grid(ui: &mut Ui, total_w: f32, specs: &[KpiSpec], cols: usize) {
         let cols = cols.max(1).min(specs.len().max(1));
         let has_any_spark = specs.iter().any(|s| s.spark_data.len() >= 2);
         let row_h = if has_any_spark {
@@ -535,57 +541,49 @@ impl DashboardView {
 
         let chunks: Vec<&[KpiSpec]> = specs.chunks(cols).collect();
         let last = chunks.len().saturating_sub(1);
-        for (idx, chunk) in chunks.into_iter().enumerate() {
-            let n = chunk.len();
-            let avail_w = ui.available_width().max(1.0);
-            ui.push_id(("kpi_strip", idx), |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::Vec2::new(avail_w, row_h),
-                    egui::Layout::top_down(egui::Align::Min),
+        for (row_idx, chunk) in chunks.into_iter().enumerate() {
+            let col_specs = Self::compute_row_columns(total_w, chunk.len(), SP_12);
+            let (row_rect, _) =
+                ui.allocate_exact_size(Vec2::new(total_w, row_h), egui::Sense::hover());
+            for (i, (&(x_off, col_w), spec)) in col_specs.iter().zip(chunk.iter()).enumerate() {
+                let cell_rect = egui::Rect::from_min_size(
+                    egui::Pos2::new(row_rect.left() + x_off, row_rect.top()),
+                    Vec2::new(col_w, row_h),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .id_salt(("kpi_cell", row_idx, i))
+                        .max_rect(cell_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
                     |ui| {
-                        ui.set_min_height(row_h);
-                        let mut sb = StripBuilder::new(ui).clip(false);
-                        for i in 0..n {
-                            if i > 0 {
-                                sb = sb.size(Size::exact(SP_12));
-                            }
-                            sb = sb.size(Size::remainder());
-                        }
-                        sb.horizontal(|mut strip| {
-                            for (i, spec) in chunk.iter().enumerate() {
-                                if i > 0 {
-                                    strip.empty();
-                                }
-                                strip.cell(|ui| {
-                                    let spark = if spec.spark_data.len() >= 2 {
-                                        Some(SparklineSpec {
-                                            data: &spec.spark_data,
-                                            color: spec.spark_color,
-                                            min_label: spec.spark_min.clone(),
-                                            max_label: spec.spark_max.clone(),
-                                            last_label: spec.spark_last.clone(),
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                    HeroStatTile::show(
-                                        ui,
-                                        spec.icon,
-                                        spec.label,
-                                        &spec.value,
-                                        spec.value_color,
-                                        &spec.subtitle,
-                                        spec.tooltip,
-                                        row_h,
-                                        spark,
-                                    );
-                                });
-                            }
-                        });
+                        ui.set_min_size(cell_rect.size());
+                        ui.set_max_size(cell_rect.size());
+                        let spark = if spec.spark_data.len() >= 2 {
+                            Some(SparklineSpec {
+                                data: &spec.spark_data,
+                                color: spec.spark_color,
+                                min_label: spec.spark_min.clone(),
+                                max_label: spec.spark_max.clone(),
+                                last_label: spec.spark_last.clone(),
+                            })
+                        } else {
+                            None
+                        };
+                        HeroStatTile::show(
+                            ui,
+                            spec.icon,
+                            spec.label,
+                            &spec.value,
+                            spec.value_color,
+                            &spec.subtitle,
+                            spec.tooltip,
+                            row_h,
+                            spark,
+                        );
                     },
                 );
-            });
-            if idx < last {
+            }
+            if row_idx < last {
                 ui.add_space(SP_12);
             }
         }

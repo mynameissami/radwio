@@ -408,7 +408,7 @@ impl SimulationWorker {
                         WorkerCommand::QueryHardwareInfo => {
                             let mut last_err = None;
                             if adapter.is_connected() {
-                                for q in ["AT+VER", "AT+ID", "AT+MODE", "AT+DR"] {
+                                for q in ["AT+VER", "AT+ID", "AT+MODE"] {
                                     if let Err(e) = Self::exec_and_log(
                                         &mut adapter,
                                         q,
@@ -418,6 +418,20 @@ impl SimulationWorker {
                                     ) {
                                         last_err = Some(e);
                                     }
+                                }
+                                let in_test_mode = device_info
+                                    .mode
+                                    .as_deref()
+                                    .is_some_and(|m| m.eq_ignore_ascii_case("TEST"));
+                                let cfg_query = if in_test_mode { "AT+TEST=?" } else { "AT+DR" };
+                                if let Err(e) = Self::exec_and_log(
+                                    &mut adapter,
+                                    cfg_query,
+                                    false,
+                                    &mut device_info,
+                                    &mut logs,
+                                ) {
+                                    last_err = Some(e);
                                 }
                             } else {
                                 last_err =
@@ -742,12 +756,16 @@ impl SimulationWorker {
                                 &mut secondary_logs,
                             );
                             if let Ok(ref raw_resp) = res {
-                                let frames = rx_acc_1.push_chunk(raw_resp);
+                                let frames = rx_acc_2.push_chunk(raw_resp);
                                 if !frames.is_empty() {
-                                    let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq, 1);
+                                    let pkts = Self::frames_to_packets(frames, &mut hw_rx_seq, 2);
                                     let _ =
                                         tx_hw_resp.send(WorkerResponse::HardwareRxPackets(pkts));
                                 }
+                            }
+                            if secondary_device_info.connection_state.is_healthy() {
+                                let _ = secondary_device_info
+                                    .refresh_rf_state(&rf_band_label, rf_antenna_verified);
                             }
                             sync_session(
                                 &mut secondary_session,
@@ -1305,9 +1323,23 @@ impl SimulationWorker {
         logs: &mut Vec<HardwareLogEntry>,
     ) -> Option<String> {
         let mut last_err = None;
-        for q in ["AT", "AT+VER", "AT+ID", "AT+MODE", "AT+DR"] {
+        for q in ["AT", "AT+VER", "AT+ID", "AT+MODE"] {
             if let Err(e) = Self::exec_and_log(adapter, q, false, info, logs) {
                 last_err = Some(e);
+            }
+        }
+        // In LoRaWAN mode query AT+DR; in TEST mode AT+DR returns ERROR(-12) and
+        // AT+TEST=? below reports "+TEST: RFCFG F:<Hz>, SF..., BW..., POW:..." instead.
+        let in_test_mode = info
+            .mode
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case("TEST"));
+        if !in_test_mode {
+            if let Err(e) = Self::exec_and_log(adapter, "AT+DR", false, info, logs) {
+                last_err = Some(e);
+            }
+            if info.region.is_none() {
+                let _ = Self::exec_and_log(adapter, "AT+DR", false, info, logs);
             }
         }
         // Probe raw-LoRa test capability without failing connection if firmware restricts AT+TEST
@@ -1372,7 +1404,14 @@ impl SimulationWorker {
                         }
                     }
                     HardwareConnectionState::PortOpened => {
-                        if !device_info.firmware.is_none() || !device_info.dev_addr.is_none() {
+                        let upper = resp.raw.to_ascii_uppercase();
+                        let got_valid_reply = device_info.firmware.is_some()
+                            || device_info.dev_addr.is_some()
+                            || upper.contains("OK")
+                            || upper.contains("+AT:")
+                            || upper.contains("+MODE:")
+                            || upper.contains("+TEST:");
+                        if got_valid_reply {
                             device_info.connection_state =
                                 HardwareConnectionState::DeviceResponding;
                         }

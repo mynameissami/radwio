@@ -57,7 +57,7 @@ impl RightInspector {
         ui.vertical(|ui| {
             ui.add_space(4.0);
 
-            // Header row
+            // Header row (explicitly right-aligned badge so it never overflows the panel edge)
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("INSPECTOR")
@@ -65,11 +65,36 @@ impl RightInspector {
                         .strong()
                         .color(p.text_disabled),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some((lbl, st)) = badge_info {
-                        status_pill(ui, lbl, st);
-                    }
-                });
+                if let Some((lbl, st)) = badge_info {
+                    let row_right = ui.max_rect().right();
+                    let font = egui::FontId::proportional(12.0);
+                    let (bg, fg, border) = match st {
+                        Status::Ok => (p.status_ok_bg, p.ok, p.status_ok_border),
+                        Status::Warn => (p.status_warn_bg, p.warn, p.status_warn_border),
+                        Status::Err => (p.status_err_bg, p.danger, p.status_err_border),
+                        Status::Accent => (p.status_accent_bg, p.accent, p.status_accent_border),
+                        Status::Neutral => (p.bg_raised, p.text_secondary, p.border_subtle),
+                    };
+                    let galley = ui.painter().layout_no_wrap(lbl.to_string(), font, fg);
+                    let pad = egui::vec2(8.0, 2.0);
+                    let pill_size = galley.size() + pad * 2.0;
+                    let cy = ui.cursor().top() + ui.spacing().interact_size.y * 0.5;
+                    let pill_rect = egui::Rect::from_min_size(
+                        egui::pos2(
+                            (row_right - pill_size.x).max(ui.cursor().left()),
+                            cy - pill_size.y * 0.5,
+                        ),
+                        pill_size,
+                    );
+                    ui.painter().rect_filled(pill_rect, 4.0, bg);
+                    ui.painter().rect_stroke(
+                        pill_rect,
+                        4.0,
+                        egui::Stroke::new(0.75, border),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().galley(pill_rect.min + pad, galley, fg);
+                }
             });
             ui.add_space(6.0);
             ui.separator();
@@ -155,17 +180,58 @@ impl RightInspector {
 
     fn prop_row(ui: &mut egui::Ui, label: &str, value: &str) {
         let p = Theme::p();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(label).size(12.5).color(p.text_secondary));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(value)
-                        .size(12.5)
-                        .color(p.text_primary)
-                        .family(egui::FontFamily::Monospace),
+        let avail_w = ui.available_width().max(80.0);
+        let lbl_font = egui::FontId::proportional(12.0);
+        let val_font = egui::FontId::monospace(12.0);
+        let lbl_galley = ui
+            .painter()
+            .layout_no_wrap(label.to_string(), lbl_font, p.text_secondary);
+        let val_galley = ui
+            .painter()
+            .layout_no_wrap(value.to_string(), val_font, p.text_primary);
+        let gap = 12.0;
+
+        if lbl_galley.size().x + gap + val_galley.size().x <= avail_w && !value.contains('\n') {
+            let row_h = lbl_galley.size().y.max(val_galley.size().y).max(16.0);
+            let (row_rect, resp) =
+                ui.allocate_exact_size(egui::vec2(avail_w, row_h), egui::Sense::hover());
+            let painter = ui.painter();
+            painter.galley(
+                egui::pos2(
+                    row_rect.left(),
+                    row_rect.center().y - lbl_galley.size().y * 0.5,
+                ),
+                lbl_galley,
+                p.text_secondary,
+            );
+            let val_w = val_galley.size().x;
+            painter.galley(
+                egui::pos2(
+                    (row_rect.right() - val_w).max(row_rect.left()),
+                    row_rect.center().y - val_galley.size().y * 0.5,
+                ),
+                val_galley,
+                p.text_primary,
+            );
+            if value.len() > 24 {
+                resp.on_hover_text(value);
+            }
+        } else {
+            ui.vertical(|ui| {
+                ui.set_max_width(avail_w);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(RichText::new(label).size(11.5).color(p.text_secondary));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(value)
+                            .size(11.5)
+                            .color(p.text_primary)
+                            .family(egui::FontFamily::Monospace),
+                    )
+                    .wrap(),
                 );
             });
-        });
+        }
     }
 
     fn control_row<R>(
@@ -191,11 +257,6 @@ impl RightInspector {
 
     fn fmt_opt_f64(val: Option<f64>, suffix: &str) -> String {
         val.map(|v| format!("{v:.1}{suffix}"))
-            .unwrap_or_else(|| "Not measured".to_string())
-    }
-
-    fn fmt_opt_ms(val: Option<u64>) -> String {
-        val.map(|ms| format!("{ms} ms"))
             .unwrap_or_else(|| "Not measured".to_string())
     }
 
@@ -329,6 +390,9 @@ impl RightInspector {
                         &hb.capabilities_summary
                     },
                 );
+                if let Some(ref act) = hb.last_activity_label {
+                    Self::prop_row(ui, "Last Activity", act);
+                }
                 Self::prop_row(
                     ui,
                     "Battery / V",
@@ -349,7 +413,10 @@ impl RightInspector {
             Self::prop_row(
                 ui,
                 "Last Seen",
-                &Self::fmt_opt_ms(signal.and_then(|s| s.last_seen_ms)),
+                &signal
+                    .and_then(|s| s.last_seen_ms)
+                    .map(crate::widgets::format_timestamp_ms)
+                    .unwrap_or_else(|| "Not measured".to_string()),
             );
             Self::prop_row(
                 ui,
@@ -778,7 +845,13 @@ impl RightInspector {
                 "Avg Latency",
                 &Self::fmt_opt_f64(m.avg_latency_ms, " ms"),
             );
-            Self::prop_row(ui, "Last Seen", &Self::fmt_opt_ms(m.last_seen_ms));
+            Self::prop_row(
+                ui,
+                "Last Seen",
+                &m.last_seen_ms
+                    .map(crate::widgets::format_timestamp_ms)
+                    .unwrap_or_else(|| "Not measured".to_string()),
+            );
 
             if let Some(pid) = m.last_packet_id {
                 Self::control_row(ui, "Last Packet", |ui| {

@@ -78,6 +78,33 @@ fn hardware_log_csv_row(entry: &HardwareLogEntry) -> String {
     )
 }
 
+fn unique_hw_node_name(port: &str, fallback_idx: u32) -> String {
+    let base = port
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    if !base.is_empty() {
+        format!("Wio-E5 {base}")
+    } else {
+        format!("Wio-E5 Node-{fallback_idx}")
+    }
+}
+
+/// Canonical port_path marker for a hardware node attached to a separate computer
+/// and linked over LoRa RF rather than a local USB serial port.
+const REMOTE_RF_PORT_LABEL: &str = "Remote RF (separate host)";
+
+#[derive(Debug, Clone)]
+pub struct RemotePeerInfo {
+    pub label: String,
+    pub role: NodeRole,
+    pub observed_via_rx: bool,
+    pub packets_sent: u64,
+    pub packets_received: u64,
+    pub last_activity_label: Option<String>,
+}
+
 pub struct RadwioApp {
     // Navigation & Layout
     pub navigation: NavigationSection,
@@ -152,12 +179,15 @@ pub struct RadwioApp {
     pub hardware_events: Vec<SimulationEventRecord>,
     pub hw_event_seq: u64,
 
-    // Secondary Hardware Node (Dual Wio-E5 support)
+    // Secondary Hardware Node (Dual Wio-E5 support on same PC)
     pub secondary_hardware_connected: bool,
     pub secondary_serial_port: String,
     pub secondary_device_info: WioE5DeviceInfo,
     pub secondary_hardware_logs: Vec<HardwareLogEntry>,
     pub secondary_hardware_session: HardwareSessionLog,
+
+    // Remote Hardware Peers (Wio-E5 nodes connected on separate PCs, linked via RF)
+    pub remote_hw_peers: std::collections::BTreeMap<NodeId, RemotePeerInfo>,
     pub secondary_hardware_error: Option<String>,
     pub active_hw_node_target: usize,
     pub node1_test_mode_armed: bool,
@@ -279,6 +309,7 @@ impl RadwioApp {
             secondary_device_info: WioE5DeviceInfo::default(),
             secondary_hardware_logs: Vec::new(),
             secondary_hardware_session: HardwareSessionLog::default(),
+            remote_hw_peers: std::collections::BTreeMap::new(),
             secondary_hardware_error: None,
             active_hw_node_target: 0,
             node1_test_mode_armed: false,
@@ -447,17 +478,71 @@ impl RadwioApp {
                             snr_db: pk.snr_db.unwrap_or(0.0),
                             timestamp_ms: pk.created_at_ms,
                         });
+                        // Auto-register any remote RF peer (separate PC) so both devices appear in topology
+                        if self.hw_topology.get_node(pk.header.source_id).is_none() {
+                            self.ensure_remote_hw_peer(
+                                pk.header.source_id,
+                                None,
+                                NodeRole::EndNode,
+                                true,
+                            );
+                        }
+                        if self
+                            .hw_topology
+                            .get_node(pk.header.destination_id)
+                            .is_none()
+                        {
+                            self.ensure_remote_hw_peer(
+                                pk.header.destination_id,
+                                None,
+                                NodeRole::EndNode,
+                                true,
+                            );
+                        }
+                        let rx_label = match (pk.rssi_dbm, pk.snr_db) {
+                            (Some(rssi), Some(snr)) => {
+                                Some(format!("RX {rssi:.0} dBm / {snr:.1} dB"))
+                            }
+                            (Some(rssi), None) => Some(format!("RX {rssi:.0} dBm")),
+                            (None, Some(snr)) => Some(format!("RX SNR {snr:.1} dB")),
+                            (None, None) => Some("RX packet observed".to_string()),
+                        };
+                        if let Some(peer) = self.remote_hw_peers.get_mut(&pk.header.source_id) {
+                            peer.observed_via_rx = true;
+                            peer.packets_sent += 1;
+                            peer.last_activity_label = rx_label.clone();
+                        }
+                        if let Some(peer) = self.remote_hw_peers.get_mut(&pk.header.destination_id)
+                        {
+                            peer.observed_via_rx = true;
+                            peer.packets_received += 1;
+                            peer.last_activity_label = rx_label.clone();
+                        }
                         if let Some(src_n) = self.hw_topology.get_node_mut(pk.header.source_id) {
                             src_n.packets_sent += 1;
+                            src_n.status = NodeStatus::Active;
                             if let Some(ref mut hb) = src_n.hardware_binding {
                                 hb.link_observed = true;
+                                if hb.port_path == REMOTE_RF_PORT_LABEL {
+                                    hb.connection_state_label = "Observed via RF".to_string();
+                                }
+                                if rx_label.is_some() {
+                                    hb.last_activity_label = rx_label.clone();
+                                }
                             }
                         }
                         if let Some(dst_n) = self.hw_topology.get_node_mut(pk.header.destination_id)
                         {
                             dst_n.packets_received += 1;
+                            dst_n.status = NodeStatus::Active;
                             if let Some(ref mut hb) = dst_n.hardware_binding {
                                 hb.link_observed = true;
+                                if hb.port_path == REMOTE_RF_PORT_LABEL {
+                                    hb.connection_state_label = "Observed via RF".to_string();
+                                }
+                                if rx_label.is_some() {
+                                    hb.last_activity_label = rx_label;
+                                }
                             }
                         }
                         if self.hw_topology.get_node(pk.header.source_id).is_some()
@@ -748,9 +833,15 @@ impl RadwioApp {
                     });
             }
             let node_label = if use_node1 {
-                "Wio-Node-1"
+                self.hw_topology
+                    .get_node(NodeId(1))
+                    .map(|n| n.name.clone())
+                    .unwrap_or_else(|| unique_hw_node_name(&self.serial_port, 1))
             } else {
-                "Wio-Node-2"
+                self.hw_topology
+                    .get_node(NodeId(2))
+                    .map(|n| n.name.clone())
+                    .unwrap_or_else(|| unique_hw_node_name(&self.secondary_serial_port, 2))
             };
             self.comm_test.tx_history.push(TxHistoryEntry {
                 seq,
@@ -759,10 +850,17 @@ impl RadwioApp {
                 timestamp_label: now_label,
                 error: None,
             });
+            let src_id = if use_node1 { NodeId(1) } else { NodeId(2) };
+            let dst_id = if use_node1 { NodeId(2) } else { NodeId(1) };
+            // In separate-PC mode, the peer radio isn't attached over local USB; show it as a
+            // Configured remote peer so both devices appear in the topology (upgraded to Observed on RX).
+            if self.hw_topology.get_node(dst_id).is_none() {
+                self.ensure_remote_hw_peer(dst_id, None, NodeRole::EndNode, false);
+            }
             self.record_hw_event(SimulationEvent::TransmissionStarted {
                 packet_id: PacketId::new_v4(),
-                source_id: if use_node1 { NodeId(1) } else { NodeId(2) },
-                destination_id: if use_node1 { NodeId(2) } else { NodeId(1) },
+                source_id: src_id,
+                destination_id: dst_id,
                 airtime_ms: 0.0,
                 timestamp_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
             });
@@ -778,7 +876,9 @@ impl RadwioApp {
             self.record_hw_event(SimulationEvent::NodeStatusChanged {
                 node_id: NodeId(1),
                 old_status: NodeStatus::Active,
-                new_status: if self.comm_test.node1_role.can_rx() {
+                new_status: if self.comm_test.node1_role.can_rx()
+                    || self.comm_test.node1_role.can_tx()
+                {
                     NodeStatus::Active
                 } else {
                     NodeStatus::Sleeping
@@ -804,7 +904,9 @@ impl RadwioApp {
             self.record_hw_event(SimulationEvent::NodeStatusChanged {
                 node_id: NodeId(2),
                 old_status: NodeStatus::Active,
-                new_status: if self.comm_test.node2_role.can_rx() {
+                new_status: if self.comm_test.node2_role.can_rx()
+                    || self.comm_test.node2_role.can_tx()
+                {
                     NodeStatus::Active
                 } else {
                     NodeStatus::Sleeping
@@ -976,6 +1078,45 @@ impl RadwioApp {
         }
     }
 
+    fn ensure_remote_hw_peer(
+        &mut self,
+        peer_id: NodeId,
+        label: Option<String>,
+        role: NodeRole,
+        observed_via_rx: bool,
+    ) {
+        // Never duplicate a node already bound to a local USB serial port.
+        let is_local = self.hw_topology.get_node(peer_id).is_some_and(|n| {
+            n.hardware_binding
+                .as_ref()
+                .is_some_and(|hb| hb.port_path != REMOTE_RF_PORT_LABEL)
+        });
+        if is_local {
+            return;
+        }
+        let default_label = format!("Remote-Node-{}", peer_id.0);
+        let entry = self
+            .remote_hw_peers
+            .entry(peer_id)
+            .or_insert_with(|| RemotePeerInfo {
+                label: label.clone().unwrap_or(default_label),
+                role,
+                observed_via_rx,
+                packets_sent: 0,
+                packets_received: 0,
+                last_activity_label: None,
+            });
+        if let Some(custom_lbl) = label {
+            if !custom_lbl.trim().is_empty() {
+                entry.label = custom_lbl.trim().to_string();
+            }
+        }
+        if observed_via_rx {
+            entry.observed_via_rx = true;
+        }
+        self.rebuild_hardware_topology();
+    }
+
     fn rebuild_hardware_topology(&mut self) {
         let mut topo = NetworkTopology::new(NodeId(1));
         topo.name = "Physical Hardware Topology".to_string();
@@ -1084,7 +1225,11 @@ impl RadwioApp {
                 (false, &WioE5DeviceInfo::default())
             };
 
-            node.status = if connected && info_ref.connection_state.is_healthy() {
+            node.status = if connected
+                && (info_ref.connection_state.is_healthy()
+                    || node.packets_sent > 0
+                    || node.packets_received > 0)
+            {
                 NodeStatus::Active
             } else if connected {
                 NodeStatus::Sleeping
@@ -1120,36 +1265,41 @@ impl RadwioApp {
             let nid = NodeId(next_id);
             next_id += 1;
             let prev = prev_nodes.get(&nid);
-            let pos = prev
-                .map(|p| p.position)
-                .unwrap_or(if self.secondary_hardware_connected {
+            let pos = prev.map(|p| p.position).unwrap_or(
+                if self.secondary_hardware_connected || !self.remote_hw_peers.is_empty() {
                     (240.0, 250.0)
                 } else {
                     (350.0, 250.0)
-                });
+                },
+            );
+            let primary_default = unique_hw_node_name(&self.serial_port, nid.0);
+            let prev_name_unique = prev
+                .map(|p| p.name.as_str())
+                .filter(|name| !topo.nodes.values().any(|n| n.name == *name));
+            let display_name = prev_name_unique
+                .filter(|n| !n.starts_with("Wio-Node-"))
+                .unwrap_or(&primary_default);
             let mut node = if !gw_assigned {
                 topo.coordinator_id = nid;
-                Node::new_gateway(
-                    nid.0,
-                    prev.map(|p| p.name.as_str()).unwrap_or("Wio-Node-1"),
-                    pos,
-                )
+                Node::new_gateway(nid.0, display_name, pos)
             } else {
-                Node::new_end_node(
-                    nid.0,
-                    prev.map(|p| p.name.as_str()).unwrap_or("Wio-Node-1"),
-                    pos,
-                )
+                Node::new_end_node(nid.0, display_name, pos)
             };
             node.source_kind = DataSource::Hardware;
-            node.status = if self.device_info.connection_state.is_healthy() {
+            let existing_observed = prev
+                .and_then(|p| p.hardware_binding.as_ref())
+                .is_some_and(|hb| hb.link_observed);
+            node.packets_sent = prev.map(|p| p.packets_sent).unwrap_or(0);
+            node.packets_received = prev.map(|p| p.packets_received).unwrap_or(0);
+            node.status = if self.device_info.connection_state.is_healthy()
+                || existing_observed
+                || node.packets_sent > 0
+                || node.packets_received > 0
+            {
                 NodeStatus::Active
             } else {
                 NodeStatus::Sleeping
             };
-            let existing_observed = prev
-                .and_then(|p| p.hardware_binding.as_ref())
-                .is_some_and(|hb| hb.link_observed);
             node.hardware_binding = Some(make_binding(
                 &self.serial_port,
                 true,
@@ -1167,20 +1317,29 @@ impl RadwioApp {
             let nid = NodeId(next_id);
             let prev = prev_nodes.get(&nid);
             let pos = prev.map(|p| p.position).unwrap_or((460.0, 250.0));
-            let mut node = Node::new_end_node(
-                nid.0,
-                prev.map(|p| p.name.as_str()).unwrap_or("Wio-Node-2"),
-                pos,
-            );
+            let sec_default = unique_hw_node_name(&self.secondary_serial_port, nid.0);
+            let prev_name_unique = prev
+                .map(|p| p.name.as_str())
+                .filter(|name| !topo.nodes.values().any(|n| n.name == *name));
+            let display_name = prev_name_unique
+                .filter(|n| !n.starts_with("Wio-Node-"))
+                .unwrap_or(&sec_default);
+            let mut node = Node::new_end_node(nid.0, display_name, pos);
             node.source_kind = DataSource::Hardware;
-            node.status = if self.secondary_device_info.connection_state.is_healthy() {
+            let existing_observed = prev
+                .and_then(|p| p.hardware_binding.as_ref())
+                .is_some_and(|hb| hb.link_observed);
+            node.packets_sent = prev.map(|p| p.packets_sent).unwrap_or(0);
+            node.packets_received = prev.map(|p| p.packets_received).unwrap_or(0);
+            node.status = if self.secondary_device_info.connection_state.is_healthy()
+                || existing_observed
+                || node.packets_sent > 0
+                || node.packets_received > 0
+            {
                 NodeStatus::Active
             } else {
                 NodeStatus::Sleeping
             };
-            let existing_observed = prev
-                .and_then(|p| p.hardware_binding.as_ref())
-                .is_some_and(|hb| hb.link_observed);
             node.hardware_binding = Some(make_binding(
                 &self.secondary_serial_port,
                 true,
@@ -1191,13 +1350,89 @@ impl RadwioApp {
             topo.nodes.insert(nid, node);
         }
 
+        // 3. Remote RF peers (devices connected on separate PCs, linked over LoRa RF)
+        let remote_ids: Vec<NodeId> = self.remote_hw_peers.keys().copied().collect();
+        for peer_id in remote_ids {
+            if topo.nodes.contains_key(&peer_id) {
+                continue;
+            }
+            let Some(peer) = self.remote_hw_peers.get(&peer_id) else {
+                continue;
+            };
+            let prev = prev_nodes.get(&peer_id);
+            let pos = prev.map(|p| p.position).unwrap_or_else(|| {
+                let total_after = topo.nodes.len() + 1;
+                if total_after == 2 {
+                    (460.0, 250.0)
+                } else {
+                    let idx = topo.nodes.len() as f32;
+                    let ang = (idx * 75.0).to_radians();
+                    (350.0 + 170.0 * ang.cos(), 250.0 + 170.0 * ang.sin())
+                }
+            });
+            let mut node = match peer.role {
+                NodeRole::Gateway => Node::new_gateway(peer_id.0, &peer.label, pos),
+                NodeRole::Relay => Node::new_relay(peer_id.0, &peer.label, pos),
+                NodeRole::EndNode => Node::new_end_node(peer_id.0, &peer.label, pos),
+                NodeRole::Unknown => Node::new_unknown_hardware(peer_id.0, &peer.label, pos),
+            };
+            node.source_kind = DataSource::Hardware;
+            node.status =
+                if peer.observed_via_rx || peer.packets_sent > 0 || peer.packets_received > 0 {
+                    NodeStatus::Active
+                } else {
+                    NodeStatus::Sleeping
+                };
+            node.packets_sent = prev.map(|p| p.packets_sent).unwrap_or(peer.packets_sent);
+            node.packets_received = prev
+                .map(|p| p.packets_received)
+                .unwrap_or(peer.packets_received);
+            if let Some(p) = prev {
+                node.group = p.group.clone();
+                node.notes = p.notes.clone();
+                node.physical_deployment = p.physical_deployment.clone();
+            }
+            node.hardware_binding = Some(HardwareNodeBinding {
+                device_record_id: None,
+                port_path: REMOTE_RF_PORT_LABEL.to_string(),
+                profile_label: "Wio-E5 Remote Peer".to_string(),
+                firmware: None,
+                dev_addr: None,
+                dev_eui: None,
+                connection_state_label: if peer.observed_via_rx {
+                    "Observed via RF".to_string()
+                } else {
+                    "Remote Peer (Configured)".to_string()
+                },
+                capabilities_summary: "Connected on separate PC (LoRa RF link)".to_string(),
+                operating_mode: Some("RF Peer".to_string()),
+                regional_band: None,
+                supports_raw_lora: Some(true),
+                supports_lorawan: None,
+                battery_mv: None,
+                last_activity_label: peer.last_activity_label.clone(),
+                link_observed: peer.observed_via_rx,
+            });
+            topo.nodes.insert(peer_id, node);
+        }
+
         // Preserve Configured and Observed links whose endpoints still exist
         for link in prev_links {
             if topo.nodes.contains_key(&link.source) && topo.nodes.contains_key(&link.destination) {
                 topo.links.push(link);
             }
         }
-        // Ensure a Configured star edge when primary+secondary exist without explicit link yet
+        // If exactly 1 local node sits at the old solo center (350,250) and a remote peer just appeared,
+        // nudge it left to (240,250) so both devices sit clearly side by side.
+        if prev_nodes.len() == 1 && topo.nodes.len() == 2 {
+            let coord_id = topo.coordinator_id;
+            if let Some(gw) = topo.nodes.get_mut(&coord_id) {
+                if (gw.position.0 - 350.0).abs() < 1.0 && (gw.position.1 - 250.0).abs() < 1.0 {
+                    gw.position = (240.0, 250.0);
+                }
+            }
+        }
+        // Ensure a Configured star edge when primary+secondary or remote peers exist without explicit link yet
         if topo.links.is_empty() && topo.nodes.len() >= 2 {
             let coord_id = topo.coordinator_id;
             let others: Vec<NodeId> = topo
@@ -1537,8 +1772,16 @@ impl RadwioApp {
 impl eframe::App for RadwioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx();
-        let p = Theme::p();
         Theme::apply_to_ctx(ctx);
+        let p = Theme::p();
+        // Sync persisted preference when cycled via the TopToolbar theme button.
+        let active_mode = Theme::mode();
+        if active_mode != self.theme_mode {
+            self.theme_mode = active_mode;
+            if let Err(err) = paths::save_theme_mode(active_mode) {
+                tracing::warn!("Could not persist theme preference: {err}");
+            }
+        }
 
         self.poll_worker_responses();
         self.drive_comm_test_and_ping();
@@ -1592,7 +1835,9 @@ impl eframe::App for RadwioApp {
 
         // 1. TOP PANEL: Breathable Global App Bar (sole Mode Switcher + Run/Stop/Reset + active experiment)
         let prev_mode = self.is_simulation_mode;
+        let prev_nav = self.navigation;
         let mut on_top_primary_action = false;
+        let mut on_open_experiments = false;
         let has_sim_activity = !self.packets.is_empty() || self.virtual_time_ms > 0;
         let top_frame = egui::Frame::new()
             .fill(p.bg_panel)
@@ -1613,11 +1858,15 @@ impl eframe::App for RadwioApp {
                     &mut on_top_primary_action,
                     &mut on_stop,
                     &mut on_reset,
+                    &mut on_open_experiments,
                     &mut self.show_left_panel,
                     &mut self.show_right_panel,
                     &mut self.show_bottom_panel,
                 );
             });
+        if on_open_experiments {
+            self.navigation = NavigationSection::Experiments;
+        }
         if on_top_primary_action {
             if self.is_simulation_mode {
                 on_run_toggle = true;
@@ -1653,9 +1902,9 @@ impl eframe::App for RadwioApp {
                     ui.add_space(8.0);
                     if self.is_simulation_mode {
                         let topo_kind = if self.topology.is_mesh {
-                            "Mesh"
+                            "Mesh topology"
                         } else {
-                            "Star"
+                            "Star topology"
                         };
                         let dc_mode = if self.sim_config.enforce_duty_cycle {
                             "DC Enforced"
@@ -1685,11 +1934,16 @@ impl eframe::App for RadwioApp {
                         ui.add_space(8.0);
                         ui.label(RichText::new(dc_mode).size(12.0).color(p.text_secondary));
                     } else {
-                        let hw_label = if self.hardware_connected {
-                            self.serial_port.as_str()
-                        } else {
-                            "No device"
-                        };
+                        let hw_label =
+                            if self.hardware_connected && self.secondary_hardware_connected {
+                                format!("{} (+1)", self.serial_port)
+                            } else if self.hardware_connected {
+                                self.serial_port.clone()
+                            } else if self.secondary_hardware_connected {
+                                self.secondary_serial_port.clone()
+                            } else {
+                                "No device".to_string()
+                            };
                         ui.label(
                             RichText::new(hw_label)
                                 .size(12.0)
@@ -1773,11 +2027,13 @@ impl eframe::App for RadwioApp {
             let inspector_frame = egui::Frame::new()
                 .fill(p.bg_panel)
                 .inner_margin(egui::Margin::symmetric(14, 10));
+            let max_insp_w = (ui.available_width() * 0.40).clamp(260.0, 420.0);
+            let min_insp_w = 260.0_f32.min(max_insp_w);
             egui::Panel::right("right_inspector_panel")
                 .frame(inspector_frame)
-                .default_size(328.0)
-                .min_size(296.0)
-                .max_size(440.0)
+                .default_size(320.0_f32.min(max_insp_w))
+                .min_size(min_insp_w)
+                .max_size(max_insp_w)
                 .resizable(true)
                 .show(ui, |ui| {
                     let active_packets = if self.is_simulation_mode {
@@ -1826,54 +2082,103 @@ impl eframe::App for RadwioApp {
                 });
         }
 
-        // 5. BOTTOM PANEL: Packet stream / event log / diagnostics / link metrics
-        if self.show_bottom_panel {
-            egui::Panel::bottom("bottom_panel")
-                .resizable(true)
-                .default_size(190.0)
-                .min_size(90.0)
-                .show(ui, |ui| {
-                    let active_packets = if self.is_simulation_mode {
-                        &self.packets
-                    } else {
-                        &self.hardware_packets
-                    };
-                    let active_events = if self.is_simulation_mode {
-                        &self.events
-                    } else {
-                        &self.hardware_events
-                    };
-                    let active_topo = if self.is_simulation_mode {
-                        &self.topology
-                    } else {
-                        &self.hw_topology
-                    };
-                    let bp_actions = BottomPanel::show(
-                        ui,
-                        &mut self.bottom_tab,
-                        &mut self.bottom_state,
-                        active_topo,
-                        active_packets,
-                        active_events,
-                        &diagnostics,
-                        &link_analytics,
-                        self.is_simulation_mode,
-                        &mut self.selected_packet_id,
-                    );
-                    if let Some(pid) = bp_actions.selected_packet {
-                        self.selected_packet_id = Some(pid);
-                        self.selected_node_id = None;
-                        self.topo_state.selected_link_id = None;
-                    }
-                    if let Some(lid) = bp_actions.selected_link {
-                        self.topo_state.selected_link_id = Some(lid);
-                        self.selected_node_id = None;
-                        self.selected_packet_id = None;
-                    }
-                    if bp_actions.export_csv_requested {
-                        self.export_session_csv();
-                    }
-                });
+        // 5. BOTTOM PANEL: collapsed thin bar when empty; auto-expands on first packet unless overridden.
+        if self.show_bottom_panel && self.navigation != NavigationSection::PacketAnalyzer {
+            let active_packets = if self.is_simulation_mode {
+                &self.packets
+            } else {
+                &self.hardware_packets
+            };
+            let active_events = if self.is_simulation_mode {
+                &self.events
+            } else {
+                &self.hardware_events
+            };
+            let has_dock_data = !active_packets.is_empty() || !active_events.is_empty();
+            if let Some(manual) = self.bottom_state.user_override {
+                self.bottom_state.expanded = manual;
+            } else {
+                self.bottom_state.expanded = has_dock_data;
+            }
+            let active_topo = if self.is_simulation_mode {
+                &self.topology
+            } else {
+                &self.hw_topology
+            };
+
+            let render_dock = |ui: &mut egui::Ui,
+                               tab: &mut BottomTab,
+                               state: &mut BottomPanelState,
+                               topo: &NetworkTopology,
+                               pkts: &[Packet],
+                               evs: &[SimulationEventRecord],
+                               diags: &[DiagnosticEntry],
+                               snap: &LinkAnalyticsSnapshot,
+                               is_sim: bool,
+                               sel_pkt: &mut Option<PacketId>| {
+                BottomPanel::show(
+                    ui, tab, state, topo, pkts, evs, diags, snap, is_sim, sel_pkt,
+                )
+            };
+
+            let bp_actions = if self.bottom_state.expanded {
+                egui::Panel::bottom("bottom_panel_expanded")
+                    .resizable(true)
+                    .default_size(190.0)
+                    .min_size(96.0)
+                    .show(ui, |ui| {
+                        render_dock(
+                            ui,
+                            &mut self.bottom_tab,
+                            &mut self.bottom_state,
+                            active_topo,
+                            active_packets,
+                            active_events,
+                            &diagnostics,
+                            &link_analytics,
+                            self.is_simulation_mode,
+                            &mut self.selected_packet_id,
+                        )
+                    })
+                    .inner
+            } else {
+                egui::Panel::bottom("bottom_panel_collapsed")
+                    .resizable(false)
+                    .exact_size(32.0)
+                    .show(ui, |ui| {
+                        render_dock(
+                            ui,
+                            &mut self.bottom_tab,
+                            &mut self.bottom_state,
+                            active_topo,
+                            active_packets,
+                            active_events,
+                            &diagnostics,
+                            &link_analytics,
+                            self.is_simulation_mode,
+                            &mut self.selected_packet_id,
+                        )
+                    })
+                    .inner
+            };
+            if let Some(pid) = bp_actions.selected_packet {
+                self.selected_packet_id = Some(pid);
+                self.selected_node_id = None;
+                self.topo_state.selected_link_id = None;
+            }
+            if let Some(lid) = bp_actions.selected_link {
+                self.topo_state.selected_link_id = Some(lid);
+                self.selected_node_id = None;
+                self.selected_packet_id = None;
+            }
+            if bp_actions.export_csv_requested {
+                self.export_session_csv();
+            }
+        }
+
+        // Auto-fit Topology canvas once each time the user opens the Topology tab.
+        if prev_nav != self.navigation && self.navigation == NavigationSection::Topology {
+            self.topo_state.needs_initial_fit = true;
         }
 
         // 6. CENTRAL PANEL: Active Workspace
@@ -2136,6 +2441,21 @@ impl eframe::App for RadwioApp {
                         let _ = self
                             .tx_worker
                             .send(WorkerCommand::DeleteRegisteredHardwareDevice(dev_id));
+                    }
+                    if let Some((label, peer_id, role)) = topo_actions.add_remote_peer {
+                        let lbl = if label.trim().is_empty() {
+                            None
+                        } else {
+                            Some(label)
+                        };
+                        self.ensure_remote_hw_peer(peer_id, lbl, role, false);
+                    }
+                    if let Some(peer_id) = topo_actions.remove_remote_peer {
+                        self.remote_hw_peers.remove(&peer_id);
+                        if self.selected_node_id == Some(peer_id) {
+                            self.selected_node_id = None;
+                        }
+                        self.rebuild_hardware_topology();
                     }
                 }
                 NavigationSection::Simulator => {
@@ -2582,7 +2902,7 @@ impl eframe::App for RadwioApp {
                 });
             }
         }
-        if self.hardware_connected
+        if (self.hardware_connected || self.secondary_hardware_connected)
             && (self.hw_regional_band != self.applied_rf_band
                 || self.hw_antenna_verified != self.applied_rf_antenna_verified)
         {
@@ -2710,5 +3030,132 @@ mod topology_integration_tests {
             app.hw_topology.get_node(NodeId(1)).unwrap().position,
             (412.0, 188.0)
         );
+    }
+
+    #[test]
+    fn separate_host_remote_peer_auto_discovered_and_preserved() {
+        let (tx_cmd, _rx_cmd) = crossbeam_channel::unbounded();
+        let (tx_resp, rx_resp) = crossbeam_channel::unbounded();
+        let mut app = RadwioApp::new(tx_cmd, rx_resp, ":memory:".to_string());
+
+        // Only 1 local Wio-E5 connected to THIS PC; no secondary USB port attached
+        app.is_simulation_mode = false;
+        app.hardware_connected = true;
+        app.secondary_hardware_connected = false;
+        app.serial_port = "/dev/ttyUSB0".to_string();
+        app.device_info.port = Some("/dev/ttyUSB0".to_string());
+        app.device_info.connection_state = radwio_hardware::HardwareConnectionState::InfoRetrieved;
+        app.rebuild_hardware_topology();
+        assert_eq!(app.hw_topology.nodes.len(), 1);
+
+        // Simulate receiving an over-the-air LoRa RF packet from a second node on another PC
+        let mut pkt = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            1,
+            "HELLO_FROM_PC2",
+            &RadioConfiguration::default(),
+            12_345,
+            DataSource::Hardware,
+        );
+        pkt.status = PacketStatus::Delivered;
+        pkt.rssi_dbm = Some(-74.0);
+        pkt.snr_db = Some(9.5);
+        tx_resp
+            .send(WorkerResponse::HardwareRxPackets(vec![pkt]))
+            .unwrap();
+        app.poll_worker_responses();
+
+        // Both devices must now appear separately in hardware topology with an Observed link
+        assert_eq!(app.hw_topology.nodes.len(), 2);
+        let local = app.hw_topology.get_node(NodeId(1)).expect("local node");
+        let remote = app.hw_topology.get_node(NodeId(2)).expect("remote peer");
+        assert_eq!(
+            local.hardware_binding.as_ref().unwrap().port_path,
+            "/dev/ttyUSB0"
+        );
+        let remote_hb = remote.hardware_binding.as_ref().unwrap();
+        assert_eq!(remote_hb.port_path, REMOTE_RF_PORT_LABEL);
+        assert_eq!(remote_hb.connection_state_label, "Observed via RF");
+        assert!(remote_hb.link_observed);
+        assert_eq!(local.status, NodeStatus::Active);
+        assert_eq!(remote.status, NodeStatus::Active);
+        assert_eq!(
+            local
+                .hardware_binding
+                .as_ref()
+                .unwrap()
+                .last_activity_label
+                .as_deref(),
+            Some("RX -74 dBm / 9.5 dB")
+        );
+        assert_eq!(
+            remote_hb.last_activity_label.as_deref(),
+            Some("RX -74 dBm / 9.5 dB")
+        );
+        assert_eq!(remote.packets_sent, 1);
+        assert_eq!(local.packets_received, 1);
+        assert!(app.hw_topology.links.iter().any(|l| {
+            l.source == NodeId(2)
+                && l.destination == NodeId(1)
+                && l.relationship == LinkRelationship::Observed
+        }));
+
+        // Dragging the remote peer and rebuilding must preserve its position & observed status
+        app.hw_topology.get_node_mut(NodeId(2)).unwrap().position = (520.0, 290.0);
+        app.rebuild_hardware_topology();
+        let remote_after = app.hw_topology.get_node(NodeId(2)).expect("still present");
+        assert_eq!(remote_after.position, (520.0, 290.0));
+        assert!(
+            remote_after
+                .hardware_binding
+                .as_ref()
+                .unwrap()
+                .link_observed
+        );
+    }
+
+    #[test]
+    fn manual_remote_peer_stays_configured_until_rx_observed() {
+        let (tx_cmd, _rx_cmd) = crossbeam_channel::unbounded();
+        let (tx_resp, rx_resp) = crossbeam_channel::unbounded();
+        let mut app = RadwioApp::new(tx_cmd, rx_resp, ":memory:".to_string());
+
+        app.hardware_connected = true;
+        app.serial_port = "/dev/ttyUSB0".to_string();
+        app.device_info.port = Some("/dev/ttyUSB0".to_string());
+        app.rebuild_hardware_topology();
+
+        app.ensure_remote_hw_peer(
+            NodeId(2),
+            Some("PC-2 Wio-E5".to_string()),
+            NodeRole::EndNode,
+            false,
+        );
+        let remote = app.hw_topology.get_node(NodeId(2)).expect("remote peer");
+        assert_eq!(remote.name, "PC-2 Wio-E5");
+        let hb = remote.hardware_binding.as_ref().unwrap();
+        assert!(!hb.link_observed, "manual peer must not claim observed RF");
+        assert_eq!(hb.connection_state_label, "Remote Peer (Configured)");
+
+        let pkt = Packet::new(
+            NodeId(2),
+            NodeId(1),
+            7,
+            "PING",
+            &RadioConfiguration::default(),
+            20_000,
+            DataSource::Hardware,
+        );
+        tx_resp
+            .send(WorkerResponse::HardwareRxPackets(vec![pkt]))
+            .unwrap();
+        app.poll_worker_responses();
+
+        let upgraded = app.hw_topology.get_node(NodeId(2)).expect("remote peer");
+        let upgraded_hb = upgraded.hardware_binding.as_ref().unwrap();
+        assert!(upgraded_hb.link_observed);
+        assert_eq!(upgraded_hb.connection_state_label, "Observed via RF");
+        assert_eq!(upgraded.name, "PC-2 Wio-E5");
     }
 }

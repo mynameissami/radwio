@@ -165,24 +165,20 @@ impl NavigationSidebar {
         ui.add_space(4.0);
 
         let (title, meta, status_color) = if is_simulation_mode {
-            // Top bar is the sole home for the active experiment name (avoids duplication).
-            let _ = active_exp_name;
-            (
-                "Switch Experiment".to_string(),
-                "Open Experiments view".to_string(),
-                p.ok,
-            )
+            let name = if active_exp_name.trim().is_empty() {
+                "Untitled Experiment"
+            } else {
+                active_exp_name
+            };
+            (name.to_string(), "Active run · Open list".to_string(), p.ok)
         } else if hardware_connected {
             let port = if serial_port.trim().is_empty() {
                 "Serial device"
             } else {
                 serial_port
             };
-            (
-                port.to_string(),
-                "Connected • Open Devices".to_string(),
-                p.ok,
-            )
+            // Top bar pill is the single home for "Connected"; sidebar shows target port only.
+            (port.to_string(), "Open Devices".to_string(), p.ok)
         } else {
             (
                 "No device attached".to_string(),

@@ -6,7 +6,7 @@ use crate::theme::Theme;
 use crate::views::topology_canvas::{
     snap_world_point, CanvasInteractionState, TopologyUiState, ViewportTransform,
 };
-use crate::widgets::{primary_button, secondary_button, status_pill, Status};
+use crate::widgets::{primary_button, secondary_button, status_chip, Status};
 use egui::{
     Align2, CursorIcon, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
@@ -31,6 +31,8 @@ pub struct TopologyViewActions {
     pub register_hardware_device: Option<(String, String, NodeRole)>,
     pub toggle_device_in_topology: Option<Uuid>,
     pub delete_device_record: Option<Uuid>,
+    pub add_remote_peer: Option<(String, NodeId, NodeRole)>,
+    pub remove_remote_peer: Option<NodeId>,
 }
 
 pub struct TopologyView;
@@ -70,24 +72,38 @@ impl TopologyView {
                         .color(p.text_primary),
                 );
                 if is_simulation_mode {
-                    status_pill(ui, "Simulation · Virtual", Status::Accent);
+                    status_chip(ui, "Simulation · Virtual", Status::Accent);
                 } else {
-                    status_pill(ui, "Hardware · Physical", Status::Ok);
+                    status_chip(ui, "Hardware · Physical", Status::Ok);
                 }
                 if is_simulation_mode {
                     let in_flight = active_transmissions.len();
                     if in_flight > 0 {
-                        status_pill(ui, &format!("{in_flight} transmitting"), Status::Accent);
+                        status_chip(ui, &format!("{in_flight} transmitting"), Status::Accent);
                     } else {
-                        status_pill(ui, "Channel idle", Status::Neutral);
+                        status_chip(ui, "Channel idle", Status::Neutral);
                     }
                 } else {
                     let connected_cnt =
                         usize::from(hardware_connected) + usize::from(secondary_hardware_connected);
-                    status_pill(
+                    let remote_cnt = topology
+                        .nodes
+                        .values()
+                        .filter(|n| {
+                            n.hardware_binding
+                                .as_ref()
+                                .is_some_and(|hb| hb.port_path.starts_with("Remote RF"))
+                        })
+                        .count();
+                    let pill_label = if remote_cnt > 0 {
+                        format!("{connected_cnt} local · {remote_cnt} remote")
+                    } else {
+                        format!("{connected_cnt} serial · {} ports", discovered_ports.len())
+                    };
+                    status_chip(
                         ui,
-                        &format!("{connected_cnt} serial · {} ports", discovered_ports.len()),
-                        if connected_cnt > 0 {
+                        &pill_label,
+                        if connected_cnt > 0 || remote_cnt > 0 {
                             Status::Ok
                         } else {
                             Status::Neutral
@@ -95,17 +111,20 @@ impl TopologyView {
                     );
                 }
                 if topology.is_mesh {
-                    status_pill(ui, "Mesh Routing", Status::Accent);
+                    status_chip(ui, "Mesh Routing", Status::Accent);
                 } else {
-                    status_pill(ui, "Star Topology", Status::Neutral);
+                    status_chip(ui, "Star Topology", Status::Neutral);
                 }
-                ui.label(
-                    RichText::new(format!(
-                        "{:.0}% · Drag to pan · Scroll to zoom",
-                        state.viewport.zoom * 100.0
-                    ))
-                    .size(11.5)
-                    .color(p.text_secondary),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{:.0}% · Drag to pan · Scroll to zoom",
+                            state.viewport.zoom * 100.0
+                        ))
+                        .size(11.5)
+                        .color(p.text_secondary),
+                    )
+                    .wrap_mode(egui::TextWrapMode::Extend),
                 );
             });
 
@@ -295,14 +314,14 @@ impl TopologyView {
                                 .clamp(ViewportTransform::MIN_ZOOM, ViewportTransform::MAX_ZOOM);
                         }
                         if secondary_button(ui, "GW")
-                            .on_hover_text("Center view on gateway")
+                            .on_hover_text("Center view on Gateway (GW)")
                             .clicked()
                         {
                             center_gw_requested = true;
                         }
                         ui.add_enabled_ui(selected_node_id.is_some(), |ui| {
                             if secondary_button(ui, "Sel")
-                                .on_hover_text("Center view on selected node")
+                                .on_hover_text("Center view on selected node (Sel)")
                                 .clicked()
                             {
                                 center_sel_requested = true;
@@ -362,6 +381,11 @@ impl TopologyView {
                             "Toggle link quality coloring and badges",
                         );
                         if topology.visual_config.show_link_quality {
+                            ui.label(
+                                RichText::new("Color links by:")
+                                    .size(11.5)
+                                    .color(p.text_secondary),
+                            );
                             egui::ComboBox::from_id_salt("topo_qual_metric_cb")
                                 .width(68.0)
                                 .selected_text(topology.visual_config.quality_metric.label())
@@ -400,7 +424,7 @@ impl TopologyView {
                             ui,
                             &mut topology.visual_config.show_deployment_view,
                             "Physical",
-                            "Open Physical Deployment coordinates & site metadata",
+                            "Toggle Physical Deployment coordinates & site metadata panel",
                         );
 
                         ui.separator();
@@ -431,6 +455,7 @@ impl TopologyView {
                                     state.diagnostic_banner = Some(e.to_string());
                                 } else {
                                     *selected_node_id = Some(NodeId(next_id));
+                                    state.needs_initial_fit = true;
                                     actions.topology_modified = true;
                                 }
                             }
@@ -453,6 +478,7 @@ impl TopologyView {
                                     state.diagnostic_banner = Some(e.to_string());
                                 } else {
                                     *selected_node_id = Some(NodeId(next_id));
+                                    state.needs_initial_fit = true;
                                     actions.topology_modified = true;
                                 }
                             }
@@ -619,6 +645,90 @@ impl TopologyView {
                                         });
                                     }
                                 }
+
+                                ui.separator();
+                                ui.label(
+                                    RichText::new("Remote Peer (Separate PC)")
+                                        .size(11.5)
+                                        .strong()
+                                        .color(p.text_primary),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "Add a Wio-E5 connected to another computer over LoRa RF.",
+                                    )
+                                    .size(10.5)
+                                    .color(p.text_secondary),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Label").size(11.5));
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut state.new_remote_label)
+                                            .hint_text("e.g. Remote-Node-2")
+                                            .desired_width(140.0),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Node ID").size(11.5));
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.new_remote_id)
+                                            .range(1..=254),
+                                    );
+                                    egui::ComboBox::from_id_salt("hw_topo_remote_role_cb")
+                                        .width(110.0)
+                                        .selected_text(state.new_remote_role.label())
+                                        .show_ui(ui, |ui| {
+                                            for role in [
+                                                NodeRole::EndNode,
+                                                NodeRole::Gateway,
+                                                NodeRole::Relay,
+                                                NodeRole::Unknown,
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut state.new_remote_role,
+                                                    role,
+                                                    role.label(),
+                                                );
+                                            }
+                                        });
+                                });
+                                if secondary_button(ui, "Add Remote Peer").clicked() {
+                                    let nid = NodeId(state.new_remote_id.max(1));
+                                    let lbl = state.new_remote_label.trim().to_string();
+                                    actions.add_remote_peer =
+                                        Some((lbl, nid, state.new_remote_role));
+                                    state.new_remote_label.clear();
+                                    state.new_remote_id = (nid.0 + 1).min(254);
+                                    ui.close();
+                                }
+
+                                let remote_nodes: Vec<(NodeId, String)> = topology
+                                    .nodes
+                                    .values()
+                                    .filter(|n| {
+                                        n.hardware_binding
+                                            .as_ref()
+                                            .is_some_and(|hb| hb.port_path.starts_with("Remote RF"))
+                                    })
+                                    .map(|n| (n.id, n.name.clone()))
+                                    .collect();
+                                if !remote_nodes.is_empty() {
+                                    for (rid, rname) in remote_nodes {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{rname} (ID {}) · RF",
+                                                    rid.0
+                                                ))
+                                                .size(11.0),
+                                            );
+                                            if ui.small_button("Remove").clicked() {
+                                                actions.remove_remote_peer = Some(rid);
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                }
                             });
                         }
 
@@ -757,7 +867,7 @@ impl TopologyView {
             if state.needs_initial_fit || fit_requested {
                 state
                     .viewport
-                    .fit_to_topology(to_screen.size(), topology, 54.0);
+                    .fit_to_topology(to_screen.size(), topology, 28.0);
                 state.needs_initial_fit = false;
             }
             if reset_requested {
@@ -1034,7 +1144,22 @@ impl TopologyView {
                     ],
                     Stroke::new(1.0, p.border_subtle),
                 );
+                canvas_painter.text(
+                    Pos2::new(to_screen.left() + 10.0, to_screen.bottom() - 8.0),
+                    Align2::LEFT_BOTTOM,
+                    "u = visual canvas units (not calibrated meters)",
+                    FontId::proportional(10.0),
+                    p.text_disabled,
+                );
             }
+            // Role legend in bottom-right corner so node badges (EN / RL / GW) are self-explanatory.
+            canvas_painter.text(
+                Pos2::new(to_screen.right() - 10.0, to_screen.bottom() - 8.0),
+                Align2::RIGHT_BOTTOM,
+                "Antenna = Gateway · RL = Relay · EN = End node",
+                FontId::proportional(10.0),
+                p.text_muted,
+            );
 
             // Draw Links (directional offsets, Configured vs Observed vs Simulated, quality status, clickable pulses)
             for link in &topology.links {
@@ -1444,8 +1569,23 @@ impl TopologyView {
                 } else {
                     p.text_primary
                 };
+                let source_suffix = if !is_simulation_mode {
+                    node.hardware_binding
+                        .as_ref()
+                        .map(|hb| {
+                            if hb.port_path.starts_with("Remote RF") {
+                                " · Remote RF"
+                            } else {
+                                " · Local USB"
+                            }
+                        })
+                        .unwrap_or("")
+                } else {
+                    ""
+                };
+                let display_name = format!("{}{}", node.name, source_suffix);
                 let label_galley = canvas_painter.layout_no_wrap(
-                    node.name.clone(),
+                    display_name,
                     FontId::proportional(11.0),
                     label_color,
                 );
@@ -1519,6 +1659,7 @@ impl TopologyView {
             if !is_simulation_mode
                 && device_info.port.is_none()
                 && secondary_device_info.port.is_none()
+                && topology.nodes.is_empty()
             {
                 let note_rect = Rect::from_min_size(
                     Pos2::new(to_screen.left() + 10.0, to_screen.top() + 10.0),
@@ -1569,24 +1710,35 @@ impl TopologyView {
     fn toolbar_toggle(ui: &mut Ui, value: &mut bool, label: &str, tooltip: &str) -> bool {
         let p = Theme::p();
         let active = *value;
+        // Visually distinguish toggles from one-shot action buttons with a leading on/off dot.
+        let dot = if active { "● " } else { "○ " };
         let fill = if active {
             p.status_accent_bg
         } else {
-            p.bg_raised
+            p.transparent
         };
         let stroke = if active {
             Stroke::new(1.0, p.accent)
         } else {
-            Stroke::new(1.0, p.border)
+            Stroke::new(1.0, p.border_subtle)
         };
-        let fg = if active { p.accent } else { p.text_primary };
+        let fg = if active {
+            p.accent_text
+        } else {
+            p.text_secondary
+        };
         let resp = ui
             .add(
-                egui::Button::new(RichText::new(label).size(12.0).color(fg).strong())
-                    .wrap_mode(egui::TextWrapMode::Extend)
-                    .fill(fill)
-                    .stroke(stroke)
-                    .corner_radius(6),
+                egui::Button::new(
+                    RichText::new(format!("{dot}{label}"))
+                        .size(12.0)
+                        .color(fg)
+                        .strong(),
+                )
+                .wrap_mode(egui::TextWrapMode::Extend)
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(12),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(tooltip);
@@ -1644,11 +1796,11 @@ impl TopologyView {
                             .strong()
                             .color(p.text_primary),
                     );
-                    status_pill(ui, "Independent of canvas px", Status::Neutral);
+                    status_chip(ui, "Independent of canvas px", Status::Neutral);
                     if let Some((ref name, ref dist_text)) = sel_summary {
-                        status_pill(ui, name, Status::Ok);
+                        status_chip(ui, name, Status::Ok);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            status_pill(ui, dist_text, Status::Accent);
+                            status_chip(ui, dist_text, Status::Accent);
                         });
                     }
                 });

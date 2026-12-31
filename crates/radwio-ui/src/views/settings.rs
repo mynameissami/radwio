@@ -76,7 +76,7 @@ impl SettingsView {
                             .color(p.text_secondary),
                     );
                     ui.add_space(8.0);
-                    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                    for mode in [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light] {
                         let selected = *theme_mode == mode;
                         let clicked = if selected {
                             primary_button(ui, mode.label()).clicked()
@@ -93,7 +93,7 @@ impl SettingsView {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Single-accent engineering palette with persistent Dark Instrument and Light Daylight modes.",
+                        "Single-accent instrument palette with System, Dark Instrument, and Light Paper modes (persisted across runs).",
                     )
                     .size(12.0)
                     .color(p.text_secondary),

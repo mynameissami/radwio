@@ -56,9 +56,9 @@ impl SignalMeter {
 
                 if let Some(snr) = snr_db {
                     ui.label(
-                        RichText::new(format!("({:+.1} dB)", snr))
-                            .size(9.5)
-                            .color(p.text_disabled),
+                        RichText::new(format!("· SNR {:+.1} dB", snr))
+                            .size(10.0)
+                            .color(p.text_secondary),
                     );
                 }
             } else {

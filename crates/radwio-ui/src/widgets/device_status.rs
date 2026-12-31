@@ -97,11 +97,12 @@ impl DeviceStatusWidget {
                     return;
                 }
 
-                // Connected state: real queried telemetry
+                // Connected state: real queried telemetry (top bar pill is sole home for "Connected")
                 ui.horizontal_wrapped(|ui| {
-                    status_pill(ui, "Connected", Status::Ok);
                     if secondary_connected {
                         status_pill(ui, "2 nodes active", Status::Ok);
+                    } else {
+                        status_pill(ui, "1 node active", Status::Neutral);
                     }
                     ui.label(
                         RichText::new(device_profile.label())
@@ -117,16 +118,20 @@ impl DeviceStatusWidget {
                     .spacing([18.0, SP_4])
                     .show(ui, |ui| {
                         ui.label(RichText::new("Port").size(12.0).color(p.text_secondary));
+                        let port_display = device_info
+                            .port
+                            .as_deref()
+                            .unwrap_or(selected_port.as_str());
+                        let port_text = if secondary_connected {
+                            format!("{port_display} (+1)")
+                        } else {
+                            port_display.to_string()
+                        };
                         ui.label(
-                            RichText::new(
-                                device_info
-                                    .port
-                                    .as_deref()
-                                    .unwrap_or(selected_port.as_str()),
-                            )
-                            .size(12.0)
-                            .family(egui::FontFamily::Monospace)
-                            .color(p.text_primary),
+                            RichText::new(port_text)
+                                .size(12.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(p.text_primary),
                         );
                         ui.end_row();
 
@@ -174,10 +179,8 @@ impl DeviceStatusWidget {
                 }
 
                 ui.add_space(SP_8);
+                // Disconnect lives solely in the top bar; keep Query Info here.
                 ui.horizontal(|ui| {
-                    if secondary_button(ui, "Disconnect").clicked() {
-                        *on_connect_toggle = true;
-                    }
                     if secondary_button(ui, "Query Info").clicked() {
                         *on_query_info = true;
                     }

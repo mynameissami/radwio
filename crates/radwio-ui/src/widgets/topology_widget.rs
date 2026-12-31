@@ -1,7 +1,7 @@
 use crate::icons::{self, Icons};
 use crate::theme::Theme;
 use crate::widgets::card::dashboard_card;
-use crate::widgets::{status_pill, Status};
+use crate::widgets::{status_chip, Status};
 use egui::{Align2, CursorIcon, FontId, Pos2, Sense, Stroke, Ui, Vec2};
 use radwio_domain::prelude::*;
 use radwio_hardware::{SerialPortInfo, WioE5DeviceInfo};
@@ -32,11 +32,32 @@ impl TopologyCanvasWidget {
             "Hardware Interface"
         };
 
+        let remote_count = if !is_simulation_mode {
+            topology
+                .nodes
+                .values()
+                .filter(|n| {
+                    n.hardware_binding
+                        .as_ref()
+                        .is_some_and(|hb| hb.port_path.starts_with("Remote RF"))
+                })
+                .count()
+        } else {
+            0
+        };
         let (badge_status, badge_text) = if is_simulation_mode {
             if active_transmissions.is_empty() {
                 (Status::Neutral, "Idle")
             } else {
                 (Status::Accent, "Active TX")
+            }
+        } else if remote_count > 0 {
+            let local_cnt =
+                usize::from(hardware_connected) + usize::from(secondary_hardware_connected);
+            if local_cnt > 0 {
+                (Status::Ok, "Local + Remote")
+            } else {
+                (Status::Accent, "Remote Peer")
             }
         } else if hardware_connected && secondary_hardware_connected {
             (Status::Ok, "2 Connected")
@@ -68,7 +89,7 @@ impl TopologyCanvasWidget {
             {
                 *on_expand = true;
             }
-            status_pill(ui, badge_text, badge_status);
+            status_chip(ui, badge_text, badge_status);
         };
 
         dashboard_card(ui, title, card_height, Some(&mut right_slot), |ui| {
@@ -97,13 +118,123 @@ impl TopologyCanvasWidget {
             }
 
             if !is_simulation_mode {
-                let dual_mode = discovered_ports.len() >= 2
+                let has_multi_topo = topology.nodes.len() >= 2;
+                let dual_mode = has_multi_topo
+                    || discovered_ports.len() >= 2
                     || (hardware_connected && secondary_hardware_connected)
                     || secondary_hardware_connected;
                 if dual_mode {
                     let spread = (to_screen.width() * 0.25).min(78.0);
                     let left_pos = Pos2::new(center.x - spread, center.y - 10.0);
                     let right_pos = Pos2::new(center.x + spread, center.y - 10.0);
+
+                    if has_multi_topo {
+                        let nodes_vec: Vec<&Node> = topology.nodes.values().take(2).collect();
+                        let n1 = nodes_vec[0];
+                        let n2 = nodes_vec[1];
+                        let has_observed_link = topology
+                            .links
+                            .iter()
+                            .any(|l| l.relationship == LinkRelationship::Observed && l.active);
+                        let link_col = if has_observed_link
+                            || (hardware_connected && secondary_hardware_connected)
+                        {
+                            p.ok
+                        } else {
+                            p.border_bright
+                        };
+                        painter.line_segment([left_pos, right_pos], Stroke::new(1.6, link_col));
+
+                        let draw_topo_hw_node = |pos: Pos2, n: &Node| {
+                            let is_remote = n
+                                .hardware_binding
+                                .as_ref()
+                                .is_some_and(|hb| hb.port_path.starts_with("Remote RF"));
+                            let observed = n
+                                .hardware_binding
+                                .as_ref()
+                                .is_some_and(|hb| hb.link_observed);
+                            let active = n.status == NodeStatus::Active;
+                            let ring_col = if observed {
+                                p.ok
+                            } else if active {
+                                p.accent
+                            } else {
+                                p.border_bright
+                            };
+                            let node_col = if active || observed {
+                                p.text_primary
+                            } else {
+                                p.text_secondary
+                            };
+                            painter.circle_stroke(pos, 20.0, Stroke::new(1.8, ring_col));
+                            painter.circle_filled(pos, 17.5, p.bg_raised);
+                            Icons::draw_antenna(&painter, pos, 16.0, node_col);
+                            painter.text(
+                                Pos2::new(pos.x, pos.y + 24.0),
+                                Align2::CENTER_TOP,
+                                &n.name,
+                                FontId::proportional(11.0),
+                                p.text_primary,
+                            );
+                            let origin_lbl = if is_remote {
+                                "Remote RF".to_string()
+                            } else {
+                                n.hardware_binding
+                                    .as_ref()
+                                    .map(|hb| hb.port_path.clone())
+                                    .unwrap_or_else(|| "Local USB".to_string())
+                            };
+                            painter.text(
+                                Pos2::new(pos.x, pos.y + 37.0),
+                                Align2::CENTER_TOP,
+                                &origin_lbl,
+                                FontId::monospace(10.0),
+                                p.text_secondary,
+                            );
+                            let raw_sub = n
+                                .hardware_binding
+                                .as_ref()
+                                .map(|hb| hb.connection_state_label.as_str())
+                                .unwrap_or(if active { "Connected" } else { "Available" });
+                            let short_sub = if raw_sub.starts_with("RF Ready") {
+                                "RF Ready"
+                            } else if raw_sub.starts_with("Observed") {
+                                "Observed"
+                            } else if raw_sub.starts_with("Remote Peer") {
+                                "Configured"
+                            } else if raw_sub.starts_with("Info Retrieved") {
+                                "Info OK"
+                            } else if raw_sub.starts_with("Device Responding") {
+                                "Responding"
+                            } else {
+                                raw_sub
+                            };
+                            painter.text(
+                                Pos2::new(pos.x, pos.y + 50.0),
+                                Align2::CENTER_TOP,
+                                short_sub,
+                                FontId::proportional(10.0),
+                                if observed || (active && !is_remote) {
+                                    p.ok
+                                } else {
+                                    p.text_muted
+                                },
+                            );
+                            let hit = egui::Rect::from_center_size(pos, Vec2::new(110.0, 120.0));
+                            ui.interact(
+                                hit,
+                                ui.id().with(("hw_prev_node", n.id.0)),
+                                Sense::hover(),
+                            )
+                            .on_hover_text(format!("{} — {} ({})", n.name, raw_sub, origin_lbl));
+                        };
+
+                        draw_topo_hw_node(left_pos, n1);
+                        draw_topo_hw_node(right_pos, n2);
+                        return;
+                    }
+
                     let link_col = if hardware_connected && secondary_hardware_connected {
                         p.ok
                     } else {

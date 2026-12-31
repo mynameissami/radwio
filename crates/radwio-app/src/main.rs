@@ -48,7 +48,7 @@ fn main() -> eframe::Result<()> {
         "radwio",
         native_options,
         Box::new(|cc| {
-            radwio_ui::theme::Theme::setup_fonts(&cc.egui_ctx);
+            radwio_ui::theme::Theme::apply_to_ctx(&cc.egui_ctx);
             Ok(Box::new(RadwioApp::new(
                 tx_worker,
                 rx_worker_resp,

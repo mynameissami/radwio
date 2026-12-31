@@ -2,7 +2,7 @@
 
 use crate::components::SignalMeter;
 use crate::theme::Theme;
-use crate::widgets::{secondary_button, status_pill, Status};
+use crate::widgets::{secondary_button, status_chip, status_pill, Status};
 use egui::{Frame, RichText, ScrollArea, Stroke, Ui};
 use egui_extras::{Column, TableBuilder};
 use radwio_analytics::{LinkAnalyticsSnapshot, LinkQualityStatus};
@@ -61,6 +61,10 @@ pub struct BottomPanelState {
     pub auto_scroll: bool,
     pub expanded_packet_id: Option<PacketId>,
     pub frozen_packet_count: Option<usize>,
+    /// Whether the dock body is currently expanded (collapsed by default when empty).
+    pub expanded: bool,
+    /// `Some(true/false)` once the user manually opens/closes the dock so auto-expand won't override.
+    pub user_override: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -101,8 +105,28 @@ impl BottomPanel {
         };
 
         ui.vertical(|ui| {
-            // Tab bar — underlined text tabs with counts
+            // Tab bar — underlined text tabs with counts + collapse/expand chevron
             ui.horizontal(|ui| {
+                let chev = if state.expanded { "▾" } else { "▸" };
+                if ui
+                    .add(
+                        egui::Label::new(RichText::new(chev).size(13.0).color(p.text_secondary))
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(if state.expanded {
+                        "Collapse bottom panel"
+                    } else {
+                        "Expand bottom panel"
+                    })
+                    .clicked()
+                {
+                    let next = !state.expanded;
+                    state.expanded = next;
+                    state.user_override = Some(next);
+                }
+                ui.add_space(4.0);
+                let prev_tab = *current_tab;
                 Self::tab_btn(
                     ui,
                     current_tab,
@@ -127,8 +151,12 @@ impl BottomPanel {
                     BottomTab::LinkMetrics,
                     &format!("Link Metrics  {}", link_analytics.directional.len()),
                 );
+                if *current_tab != prev_tab && !state.expanded {
+                    state.expanded = true;
+                    state.user_override = Some(true);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    status_pill(
+                    status_chip(
                         ui,
                         if is_simulation_mode {
                             "Simulation"
@@ -143,6 +171,10 @@ impl BottomPanel {
                     );
                 });
             });
+
+            if !state.expanded {
+                return;
+            }
 
             ui.separator();
 
@@ -213,7 +245,7 @@ impl BottomPanel {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut state.search_query)
-                    .hint_text("Search payload, ID, seq...")
+                    .hint_text("Search packets")
                     .desired_width(170.0),
             );
             egui::ComboBox::from_id_salt("bp_node_filter")
@@ -281,7 +313,7 @@ impl BottomPanel {
                     None
                 };
             }
-            ui.checkbox(&mut state.auto_scroll, "Auto-scroll");
+            crate::widgets::toggle_checkbox(ui, &mut state.auto_scroll, "Auto-scroll");
             if secondary_button(ui, "Export CSV").clicked() {
                 actions.export_csv_requested = true;
             }

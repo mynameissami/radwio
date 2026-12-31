@@ -116,9 +116,9 @@ impl PerformanceMetricsChart {
                     egui::StrokeKind::Inside,
                 );
                 let msg = if is_simulation_mode {
-                    "No simulation telemetry yet — click Run in the top bar"
+                    "No telemetry yet. Press Run."
                 } else {
-                    "No hardware UART telemetry recorded yet"
+                    "No hardware telemetry yet."
                 };
                 let text_rect = box_rect.shrink(SP_12);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
@@ -138,7 +138,7 @@ impl PerformanceMetricsChart {
             );
             let painter = ui.painter();
 
-            let pad_l = 48.0;
+            let pad_l = 72.0;
             let pad_r = SP_8;
             let pad_b = 18.0;
             let gap = SP_8;
@@ -353,6 +353,26 @@ impl PerformanceMetricsChart {
                     max_err,
                     p.danger,
                 );
+
+                // Shared X-axis labels for Hardware I/O Telemetry (oldest -> newest)
+                if let (Some(first), Some(last)) = (slice.first(), slice.last()) {
+                    let axis_y = sub_rects[2].bottom() + 4.0;
+                    let font = FontId::monospace(10.5);
+                    painter.text(
+                        Pos2::new(sub_rects[2].left(), axis_y),
+                        Align2::LEFT_TOP,
+                        first.timestamp.format("%H:%M:%S").to_string(),
+                        font.clone(),
+                        p.text_muted,
+                    );
+                    painter.text(
+                        Pos2::new(sub_rects[2].right(), axis_y),
+                        Align2::RIGHT_TOP,
+                        last.timestamp.format("%H:%M:%S").to_string(),
+                        font,
+                        p.text_muted,
+                    );
+                }
             }
         });
         *selected_range = if put_pills_in_header {
@@ -388,30 +408,29 @@ impl PerformanceMetricsChart {
             Stroke::new(0.75, p.chart_grid),
         );
 
-        // Y-axis real-unit labels
+        // Series label and Y-axis bounds live cleanly in the left gutter (never overlapping plotted lines).
         let mono_sm = FontId::monospace(10.0);
         painter.text(
-            Pos2::new(label_left_x, rect.top()),
-            Align2::LEFT_TOP,
+            Pos2::new(label_left_x, rect.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(10.5),
+            color,
+        );
+        let bound_x = rect.left() - 6.0;
+        painter.text(
+            Pos2::new(bound_x, rect.top()),
+            Align2::RIGHT_TOP,
             max_label,
             mono_sm.clone(),
             p.text_muted,
         );
         painter.text(
-            Pos2::new(label_left_x, rect.bottom()),
-            Align2::LEFT_BOTTOM,
+            Pos2::new(bound_x, rect.bottom()),
+            Align2::RIGHT_BOTTOM,
             min_label,
             mono_sm,
             p.text_muted,
-        );
-
-        // Compact series label inside top-left of subplot
-        painter.text(
-            Pos2::new(rect.left() + 5.0, rect.top() + 2.0),
-            Align2::LEFT_TOP,
-            title,
-            FontId::proportional(10.5),
-            color,
         );
 
         if values.len() < 2 {

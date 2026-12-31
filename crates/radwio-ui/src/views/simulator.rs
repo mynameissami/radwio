@@ -2,7 +2,10 @@
 
 use crate::theme::Theme;
 use crate::toolbar::PlaybackState;
-use crate::widgets::{card, primary_button, secondary_button, section_header, status_pill, Status};
+use crate::widgets::{
+    card, primary_button, secondary_button, section_header, segmented, status_pill,
+    toggle_checkbox, Status,
+};
 use egui::{RichText, ScrollArea, Ui};
 use radwio_domain::prelude::*;
 use radwio_simulation::SimulationConfig;
@@ -117,55 +120,24 @@ impl SimulatorView {
                                 *on_reset = true;
                             }
                             ui.add_space(8.0);
-                            ui.label(RichText::new("Speed:").size(13.0).color(p.text_secondary));
-                            for &mult in &[1.0_f64, 2.0, 5.0, 10.0] {
-                                let selected = (*speed_factor - mult).abs() < 0.01;
-                                let resp = ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(format!("{}x", mult as u32))
-                                                .size(12.0)
-                                                .color(if selected {
-                                                    p.text_primary
-                                                } else {
-                                                    p.text_secondary
-                                                }),
-                                        )
-                                        .fill(if selected {
-                                            p.bg_selected
-                                        } else {
-                                            p.bg_raised
-                                        })
-                                        .stroke(egui::Stroke::new(
-                                            1.0,
-                                            if selected { p.text_primary } else { p.border },
-                                        ))
-                                        .corner_radius(6),
-                                    )
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                if resp.clicked() {
-                                    *speed_factor = mult;
-                                }
-                            }
+                            ui.label(RichText::new("Speed").size(12.5).color(p.text_secondary));
+                            segmented(
+                                ui,
+                                speed_factor,
+                                &[
+                                    (1.0_f64, "1x".to_string()),
+                                    (2.0_f64, "2x".to_string()),
+                                    (5.0_f64, "5x".to_string()),
+                                    (10.0_f64, "10x".to_string()),
+                                ],
+                            );
 
                             ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                if ui.add_enabled(!matches!(*playback, PlaybackState::Running), egui::Button::new("Run")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                    *playback = PlaybackState::Running;
-                                }
-                                if ui.add_enabled(matches!(*playback, PlaybackState::Running), egui::Button::new("Pause")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                    *playback = PlaybackState::Paused;
-                                }
-                                if ui.add_enabled(true, egui::Button::new("Reset")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                    *on_reseed = true;
-                                }
-                            });
-                            ui.add_space(4.0);
                             if secondary_button(ui, "Step 1 Event").clicked() {
                                 *on_step_once = true;
                             }
                             for &cnt in &[100_usize, 500, 1000] {
-                                if secondary_button(ui, format!("{} events", cnt)).clicked() {
+                                if secondary_button(ui, format!("Run {cnt} events")).clicked() {
                                     *batch_event_count = cnt;
                                     *on_batch_run = true;
                                 }
@@ -184,167 +156,215 @@ impl SimulatorView {
                             Some("Simplified explicit propagation & protocol model — changes propagate immediately"),
                         );
 
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .checkbox(
-                                    &mut sim_config.collision_modeling,
-                                    "Co-SF Collision Modeling",
+                        // Two-column responsive layout: Toggles on the left, Parameters on the right.
+                        ui.columns(2, |cols| {
+                            cols[0].spacing_mut().item_spacing.y = 8.0;
+                            cols[0].label(
+                                RichText::new("MODEL TOGGLES")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.text_muted),
+                            );
+                            if toggle_checkbox(
+                                &mut cols[0],
+                                &mut sim_config.collision_modeling,
+                                "Co-SF Collision Modeling",
+                            )
+                            .changed()
+                            {
+                                *on_config_changed = true;
+                            }
+                            cols[0].horizontal(|ui| {
+                                if toggle_checkbox(
+                                    ui,
+                                    &mut sim_config.capture_effect,
+                                    "Capture Effect",
                                 )
                                 .changed()
-                            {
-                                *on_config_changed = true;
-                            }
-                            if ui
-                                .checkbox(&mut sim_config.capture_effect, "Capture Effect (dB)")
-                                .changed()
-                            {
-                                *on_config_changed = true;
-                            }
-                            ui.add_enabled_ui(sim_config.capture_effect, |ui| {
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut sim_config.capture_threshold_db)
-                                            .speed(0.5)
-                                            .range(1.0..=15.0)
-                                            .suffix(" dB"),
-                                    )
-                                    .changed()
                                 {
                                     *on_config_changed = true;
                                 }
+                                ui.add_enabled_ui(sim_config.capture_effect, |ui| {
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(
+                                                &mut sim_config.capture_threshold_db,
+                                            )
+                                            .speed(0.5)
+                                            .range(1.0..=15.0)
+                                            .suffix(" dB"),
+                                        )
+                                        .changed()
+                                    {
+                                        *on_config_changed = true;
+                                    }
+                                });
                             });
-                            if ui
-                                .checkbox(&mut sim_config.acks_enabled, "Confirmed ACKs & Retries")
-                                .changed()
+                            if toggle_checkbox(
+                                &mut cols[0],
+                                &mut sim_config.acks_enabled,
+                                "Confirmed ACKs & Retries",
+                            )
+                            .changed()
                             {
                                 *on_config_changed = true;
                             }
-                            if ui
-                                .checkbox(
-                                    &mut sim_config.mesh_routing_enabled,
-                                    "Mesh Multi-Hop Forwarding",
-                                )
-                                .changed()
+                            if toggle_checkbox(
+                                &mut cols[0],
+                                &mut sim_config.mesh_routing_enabled,
+                                "Mesh Multi-Hop Forwarding",
+                            )
+                            .changed()
                             {
                                 topology.is_mesh = sim_config.mesh_routing_enabled;
                                 topology.rebuild_links();
                                 *on_config_changed = true;
                             }
-                            if ui
-                                .checkbox(&mut sim_config.enforce_duty_cycle, "Enforce Duty Cycle")
-                                .changed()
+                            if toggle_checkbox(
+                                &mut cols[0],
+                                &mut sim_config.enforce_duty_cycle,
+                                "Enforce Duty Cycle",
+                            )
+                            .changed()
                             {
                                 *on_config_changed = true;
                             }
-                        });
 
-                        ui.add_space(6.0);
-
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new("Regional Band")
-                                    .size(12.0)
-                                    .color(p.text_secondary),
+                            cols[1].spacing_mut().item_spacing.y = 8.0;
+                            cols[1].label(
+                                RichText::new("PARAMETERS")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.text_muted),
                             );
-                            egui::ComboBox::from_id_salt("sim_band_cb")
-                                .selected_text(sim_config.regional_band.label())
-                                .show_ui(ui, |ui| {
-                                    for &band in RegionalBand::all() {
+                            egui::Grid::new("sim_params_grid")
+                                .num_columns(2)
+                                .spacing([16.0, 8.0])
+                                .show(&mut cols[1], |ui| {
+                                    ui.label(
+                                        RichText::new("Regional Band")
+                                            .size(12.5)
+                                            .color(p.text_secondary),
+                                    );
+                                    egui::ComboBox::from_id_salt("sim_band_cb")
+                                        .selected_text(sim_config.regional_band.label())
+                                        .show_ui(ui, |ui| {
+                                            for &band in RegionalBand::all() {
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut sim_config.regional_band,
+                                                        band,
+                                                        band.label(),
+                                                    )
+                                                    .changed()
+                                                {
+                                                    *on_config_changed = true;
+                                                }
+                                            }
+                                        });
+                                    ui.end_row();
+
+                                    ui.label(
+                                        RichText::new("Path-Loss Exponent")
+                                            .size(12.5)
+                                            .color(p.text_secondary),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(
+                                                &mut sim_config.path_loss_exponent,
+                                            )
+                                            .speed(0.1)
+                                            .range(1.5..=4.5),
+                                        )
+                                        .changed()
+                                    {
+                                        *on_config_changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    ui.label(
+                                        RichText::new("Fading Std Dev")
+                                            .size(12.5)
+                                            .color(p.text_secondary),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut sim_config.fading_std_db)
+                                                .speed(0.2)
+                                                .range(0.0..=12.0)
+                                                .suffix(" dB"),
+                                        )
+                                        .changed()
+                                    {
+                                        *on_config_changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    ui.label(
+                                        RichText::new("Max Retries")
+                                            .size(12.5)
+                                            .color(p.text_secondary),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut sim_config.max_retries)
+                                                .range(0..=5),
+                                        )
+                                        .changed()
+                                    {
+                                        *on_config_changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    ui.label(
+                                        RichText::new("ACK Timeout")
+                                            .size(12.5)
+                                            .color(p.text_secondary),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut sim_config.ack_timeout_ms)
+                                                .speed(100.0)
+                                                .range(200..=10000)
+                                                .suffix(" ms"),
+                                        )
+                                        .changed()
+                                    {
+                                        *on_config_changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    let mut has_limit = sim_config.sim_duration_limit_ms.is_some();
+                                    if toggle_checkbox(ui, &mut has_limit, "Duration Limit")
+                                        .changed()
+                                    {
+                                        sim_config.sim_duration_limit_ms =
+                                            if has_limit { Some(60_000) } else { None };
+                                        *on_config_changed = true;
+                                    }
+                                    if let Some(limit_ms) = sim_config.sim_duration_limit_ms {
+                                        let mut secs = (limit_ms / 1000).max(5);
                                         if ui
-                                            .selectable_value(
-                                                &mut sim_config.regional_band,
-                                                band,
-                                                band.label(),
+                                            .add(
+                                                egui::DragValue::new(&mut secs)
+                                                    .range(5..=86_400)
+                                                    .suffix(" s"),
                                             )
                                             .changed()
                                         {
+                                            sim_config.sim_duration_limit_ms = Some(secs * 1000);
                                             *on_config_changed = true;
                                         }
+                                    } else {
+                                        ui.label(
+                                            RichText::new("Unlimited")
+                                                .size(12.0)
+                                                .color(p.text_muted),
+                                        );
                                     }
+                                    ui.end_row();
                                 });
-                            ui.label(
-                                RichText::new("Path-Loss Exp")
-                                    .size(12.0)
-                                    .color(p.text_secondary),
-                            );
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut sim_config.path_loss_exponent)
-                                        .speed(0.1)
-                                        .range(1.5..=4.5),
-                                )
-                                .changed()
-                            {
-                                *on_config_changed = true;
-                            }
-
-                            ui.label(
-                                RichText::new("Fading (+/- dB)")
-                                    .size(12.0)
-                                    .color(p.text_secondary),
-                            );
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut sim_config.fading_std_db)
-                                        .speed(0.2)
-                                        .range(0.0..=12.0),
-                                )
-                                .changed()
-                            {
-                                *on_config_changed = true;
-                            }
-
-                            ui.label(
-                                RichText::new("Max Retries")
-                                    .size(12.0)
-                                    .color(p.text_secondary),
-                            );
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut sim_config.max_retries)
-                                        .range(0..=5),
-                                )
-                                .changed()
-                            {
-                                *on_config_changed = true;
-                            }
-
-                            ui.label(
-                                RichText::new("ACK Timeout (ms)")
-                                    .size(12.0)
-                                    .color(p.text_secondary),
-                            );
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut sim_config.ack_timeout_ms)
-                                        .speed(100.0)
-                                        .range(200..=10000),
-                                )
-                                .changed()
-                            {
-                                *on_config_changed = true;
-                            }
-
-                            let mut has_limit = sim_config.sim_duration_limit_ms.is_some();
-                            if ui.checkbox(&mut has_limit, "Duration Limit (s)").changed() {
-                                sim_config.sim_duration_limit_ms =
-                                    if has_limit { Some(60_000) } else { None };
-                                *on_config_changed = true;
-                            }
-                            if let Some(limit_ms) = sim_config.sim_duration_limit_ms {
-                                let mut secs = (limit_ms / 1000).max(5);
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut secs)
-                                            .range(5..=86_400)
-                                            .suffix(" s"),
-                                    )
-                                    .changed()
-                                {
-                                    sim_config.sim_duration_limit_ms = Some(secs * 1000);
-                                    *on_config_changed = true;
-                                }
-                            }
                         });
                     });
 

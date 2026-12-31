@@ -916,11 +916,17 @@ impl LinkAnalyticsSnapshot {
                 entry.0.push(rssi);
                 entry.3.last_rssi_dbm = Some(rssi);
                 node_rssi.entry(src).or_default().push(rssi);
+                if dst != src {
+                    node_rssi.entry(dst).or_default().push(rssi);
+                }
             }
             if let Some(snr) = pkt.snr_db {
                 entry.1.push(snr);
                 entry.3.last_snr_db = Some(snr);
                 node_snr.entry(src).or_default().push(snr);
+                if dst != src {
+                    node_snr.entry(dst).or_default().push(snr);
+                }
             }
 
             if entry.3.history.len() >= 64 {
@@ -1451,6 +1457,13 @@ mod tests {
         assert!(!snap
             .directional
             .contains_key(&LinkId::new(NodeId(1), NodeId(2))));
+        // Receiver node (NodeId(1)) also exposes measured RSSI/SNR from incoming packets
+        let rx_sig = snap
+            .per_node_signal
+            .get(&NodeId(1))
+            .expect("receiver signal summary");
+        assert_eq!(rx_sig.avg_rssi_dbm, Some(-88.0));
+        assert_eq!(rx_sig.avg_snr_db, Some(6.5));
         assert_eq!(snap.missing_sequence_count, 1);
     }
 }

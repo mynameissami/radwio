@@ -137,6 +137,9 @@ mod tests {
         save_theme_mode_to(&file, ThemeMode::Light).expect("save Light mode");
         assert_eq!(load_theme_mode_from(&file), ThemeMode::Light);
 
+        save_theme_mode_to(&file, ThemeMode::System).expect("save System mode");
+        assert_eq!(load_theme_mode_from(&file), ThemeMode::System);
+
         save_theme_mode_to(&file, ThemeMode::Dark).expect("save Dark mode");
         assert_eq!(load_theme_mode_from(&file), ThemeMode::Dark);
 

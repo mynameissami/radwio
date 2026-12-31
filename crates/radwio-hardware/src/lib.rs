@@ -332,18 +332,28 @@ pub fn evaluate_rf_readiness(
         None => blockers
             .push("select a supported regional band (EU868, US915, AS923, or AU915)".to_string()),
         Some(selected) => match info.region.as_deref() {
-            Some(reported) => match RegionalBand::from_label(reported) {
-                Some(reported_band) if reported_band == selected => {}
-                Some(reported_band) => blockers.push(format!(
-                    "device reports {} but {} was selected",
-                    reported_band.label(),
-                    selected.label()
-                )),
-                None => blockers.push(format!(
-                    "device reported an unrecognized region '{}'",
-                    reported.trim()
-                )),
-            },
+            Some(reported) => {
+                let rep_upper = reported.trim().to_ascii_uppercase();
+                // "+TEST: RFCFG F:915000000" overlaps US915 and AU915 allocations.
+                if rep_upper == "US915/AU915"
+                    && matches!(selected, RegionalBand::US915 | RegionalBand::AU915)
+                {
+                    // Explicit board-reported frequency falls inside the selected band.
+                } else {
+                    match RegionalBand::from_label(reported) {
+                        Some(reported_band) if reported_band == selected => {}
+                        Some(reported_band) => blockers.push(format!(
+                            "device reports {} but {} was selected",
+                            reported_band.label(),
+                            selected.label()
+                        )),
+                        None => blockers.push(format!(
+                            "device reported an unrecognized region '{}'",
+                            reported.trim()
+                        )),
+                    }
+                }
+            }
             None => blockers.push("device region has not been retrieved".to_string()),
         },
     }
@@ -522,9 +532,17 @@ impl RxStreamAccumulator {
     pub fn push_chunk(&mut self, chunk: &str) -> Vec<HardwareRxFrame> {
         self.line_buf.push_str(chunk);
         let mut frames = Vec::new();
-        while let Some(nl_pos) = self.line_buf.find('\n') {
-            let line = self.line_buf[..nl_pos].trim().to_string();
-            self.line_buf.drain(..=nl_pos);
+        while let Some(pos) = self.line_buf.find(['\n', '\r']) {
+            let line = self.line_buf[..pos].trim().to_string();
+            // Consume CRLF as a single line break when present.
+            let consume = if self.line_buf.as_bytes().get(pos) == Some(&b'\r')
+                && self.line_buf.as_bytes().get(pos + 1) == Some(&b'\n')
+            {
+                pos + 2
+            } else {
+                pos + 1
+            };
+            self.line_buf.drain(..consume);
             if line.is_empty() {
                 continue;
             }
@@ -547,31 +565,12 @@ impl RxStreamAccumulator {
         let upper = trimmed.to_ascii_uppercase();
 
         if upper.contains("RSSI") || upper.contains("SNR") {
-            for token in trimmed.split([',', ';']) {
-                let t = token.trim();
-                let tu = t.to_ascii_uppercase();
-                if let Some(pos) = tu.find("RSSI") {
-                    let after = &t[pos + 4..];
-                    let num_str: String = after
-                        .chars()
-                        .skip_while(|c| !c.is_ascii_digit() && *c != '-')
-                        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
-                        .collect();
-                    if let Ok(v) = num_str.parse::<f32>() {
-                        *pending_rssi = Some(v);
-                    }
-                }
-                if let Some(pos) = tu.find("SNR") {
-                    let after = &t[pos + 3..];
-                    let num_str: String = after
-                        .chars()
-                        .skip_while(|c| !c.is_ascii_digit() && *c != '-')
-                        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
-                        .collect();
-                    if let Ok(v) = num_str.parse::<f32>() {
-                        *pending_snr = Some(v);
-                    }
-                }
+            let (rssi, snr) = parse_rssi_snr_from_line(trimmed);
+            if rssi.is_some() {
+                *pending_rssi = rssi;
+            }
+            if snr.is_some() {
+                *pending_snr = snr;
             }
         }
 
@@ -630,6 +629,34 @@ impl RxStreamAccumulator {
     }
 }
 
+/// Extract numeric RSSI (dBm) and SNR (dB) values from a Wio-E5 `+TEST:` or `+MSG:` line.
+/// Handles colons, equals signs, spaces, leading `+`, and trailing units like `dBm`/`dB`.
+fn parse_rssi_snr_from_line(trimmed: &str) -> (Option<f32>, Option<f32>) {
+    let parse_after_key = |segment: &str, key: &str| -> Option<f32> {
+        let upper = segment.to_ascii_uppercase();
+        let pos = upper.find(key)?;
+        let after = &segment[pos + key.len()..];
+        let num_str: String = after
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit() && *c != '-' && *c != '+')
+            .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '+' || *c == '.')
+            .collect();
+        num_str.parse::<f32>().ok()
+    };
+    let mut rssi = None;
+    let mut snr = None;
+    for token in trimmed.split([',', ';']) {
+        let t = token.trim();
+        if let Some(v) = parse_after_key(t, "RSSI") {
+            rssi = Some(v);
+        }
+        if let Some(v) = parse_after_key(t, "SNR") {
+            snr = Some(v);
+        }
+    }
+    (rssi, snr)
+}
+
 /// Extract received LoRa frames and accompanying RSSI/SNR telemetry from Wio-E5 output lines.
 pub fn parse_unsolicited_rx_frames(raw: &str) -> Vec<HardwareRxFrame> {
     let mut frames = Vec::new();
@@ -645,31 +672,12 @@ pub fn parse_unsolicited_rx_frames(raw: &str) -> Vec<HardwareRxFrame> {
 
         // Capture RSSI / SNR metadata printed right before +TEST: RXLRPKT or on +MSG lines
         if upper.contains("RSSI") || upper.contains("SNR") {
-            for token in trimmed.split([',', ';']) {
-                let t = token.trim();
-                let tu = t.to_ascii_uppercase();
-                if let Some(pos) = tu.find("RSSI") {
-                    let after = &t[pos + 4..];
-                    let num_str: String = after
-                        .chars()
-                        .skip_while(|c| !c.is_ascii_digit() && *c != '-')
-                        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
-                        .collect();
-                    if let Ok(v) = num_str.parse::<f32>() {
-                        pending_rssi = Some(v);
-                    }
-                }
-                if let Some(pos) = tu.find("SNR") {
-                    let after = &t[pos + 3..];
-                    let num_str: String = after
-                        .chars()
-                        .skip_while(|c| !c.is_ascii_digit() && *c != '-')
-                        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
-                        .collect();
-                    if let Ok(v) = num_str.parse::<f32>() {
-                        pending_snr = Some(v);
-                    }
-                }
+            let (rssi, snr) = parse_rssi_snr_from_line(trimmed);
+            if rssi.is_some() {
+                pending_rssi = rssi;
+            }
+            if snr.is_some() {
+                pending_snr = snr;
             }
         }
 
@@ -874,17 +882,66 @@ pub fn parse_wio_e5_response(raw: &str, info: &mut WioE5DeviceInfo) -> Option<St
             summary_parts.push(format!("Mode {}", mode));
         } else if let Some(rest) = trimmed.strip_prefix("+DR:") {
             let dr = rest.trim().to_string();
-            // Wio-E5 prints "+DR: DR0" and/or "+DR: EU868" across two lines
-            if dr.starts_with("DR") {
+            let upper = dr.to_ascii_uppercase();
+            // Wio-E5 prints "+DR: DR0" and "+DR: EU868" (or "+DR: SCHEME, EU868") across lines.
+            // Never overwrite a valid retrieved region with an error, DR code, or metadata line.
+            if upper.starts_with("DR") && upper.len() <= 5 {
                 info.data_rate = Some(dr.clone());
-            } else {
-                info.region = Some(dr.clone());
+            } else if !upper.contains("ERROR") {
+                if let Some(band) = RegionalBand::from_label(&dr) {
+                    info.region = Some(band.label().split(' ').next().unwrap_or(&dr).to_string());
+                } else if info.region.is_none() && !upper.starts_with("SCHEME") {
+                    info.region = Some(dr.clone());
+                }
             }
             summary_parts.push(format!("DR {}", dr));
         } else if let Some(rest) = trimmed.strip_prefix("+POWER:") {
             let pwr = rest.trim().to_string();
             info.tx_power = Some(pwr.clone());
             summary_parts.push(format!("Power {}", pwr));
+        } else if let Some(rest) = trimmed.strip_prefix("+TEST:") {
+            // In TEST (P2P) mode, Wio-E5 responds ERROR(-12) to AT+DR and reports its
+            // active RF frequency/SF/BW/power via "+TEST: RFCFG F:868000000, SF7, BW125K, ..., POW:14dBm".
+            let body = rest.trim();
+            if body.to_ascii_uppercase().starts_with("RFCFG") {
+                let mut sf_tok: Option<String> = None;
+                let mut bw_tok: Option<String> = None;
+                for raw_tok in body.split(',') {
+                    let tok = raw_tok.trim();
+                    let tu = tok.to_ascii_uppercase();
+                    if let Some(f_str) = tu
+                        .strip_prefix("RFCFG F:")
+                        .or_else(|| tu.strip_prefix("F:"))
+                    {
+                        let digits: String = f_str
+                            .trim()
+                            .chars()
+                            .take_while(char::is_ascii_digit)
+                            .collect();
+                        if let Ok(freq_hz) = digits.parse::<u64>() {
+                            let derived_region = match freq_hz {
+                                863_000_000..=870_000_000 => "EU868".to_string(),
+                                902_000_000..=914_999_999 => "US915".to_string(),
+                                915_000_000..=919_999_999 => "US915/AU915".to_string(),
+                                920_000_000..=923_500_000 => "AS923".to_string(),
+                                923_500_001..=928_000_000 => "US915/AU915".to_string(),
+                                other => format!("{:.1}MHz", other as f64 / 1_000_000.0),
+                            };
+                            info.region = Some(derived_region);
+                        }
+                    } else if tu.starts_with("SF") && tu[2..].chars().all(|c| c.is_ascii_digit()) {
+                        sf_tok = Some(tu);
+                    } else if tu.starts_with("BW") {
+                        bw_tok = Some(tu);
+                    } else if tu.starts_with("POW:") {
+                        info.tx_power = Some(tok[4..].trim().to_string());
+                    }
+                }
+                if let (Some(sf), Some(bw)) = (sf_tok, bw_tok) {
+                    info.data_rate = Some(format!("{sf} / {bw}"));
+                }
+            }
+            summary_parts.push(trimmed.to_string());
         } else {
             summary_parts.push(trimmed.to_string());
         }
@@ -1510,6 +1567,57 @@ mod tests {
             assert_eq!(frames[0].payload_bytes, b"hi");
             assert_eq!(frames[0].rssi_dbm, Some(-51.0));
             assert_eq!(frames[0].snr_db, Some(8.0));
+
+            // Handle CR-only terminators, spaces, plus sign on SNR, and units.
+            let cr_frames =
+                acc.push_chunk("+TEST: LEN:2, RSSI: -64 dBm, SNR: +9 dB\r+TEST: RX \"4F4B\"\r");
+            assert_eq!(cr_frames.len(), 1);
+            assert_eq!(cr_frames[0].rssi_dbm, Some(-64.0));
+            assert_eq!(cr_frames[0].snr_db, Some(9.0));
+        }
+
+        #[test]
+        fn test_parse_dr_preserves_valid_region_against_error_or_scheme_lines() {
+            let mut info = WioE5DeviceInfo::default();
+            parse_wio_e5_response("+DR: EU868\r\n+DR: DR0\r\n", &mut info);
+            assert_eq!(info.region.as_deref(), Some("EU868"));
+            assert_eq!(info.data_rate.as_deref(), Some("DR0"));
+
+            // Subsequent error / metadata lines must not clobber a valid region.
+            parse_wio_e5_response("+DR: ERROR(-1)\r\n+DR: SCHEME\r\n+DR: DR5\r\n", &mut info);
+            assert_eq!(info.region.as_deref(), Some("EU868"));
+            assert_eq!(info.data_rate.as_deref(), Some("DR5"));
+        }
+
+        #[test]
+        fn test_parse_test_mode_rfcfg_populates_region_sf_bw_power_and_arms_rf_gate() {
+            // Exact transcript from a real Wio-E5 v4.0.11 session in TEST mode
+            let mut info = WioE5DeviceInfo {
+                connection_state: HardwareConnectionState::DeviceResponding,
+                ..Default::default()
+            };
+            parse_wio_e5_response("+MODE: TEST\r\n", &mut info);
+            parse_wio_e5_response("+AT: ERROR(-12)\r\n", &mut info);
+            parse_wio_e5_response(
+                "+TEST: RXLRPKT\r\n+TEST: RFCFG F:868000000, SF7, BW125K, TXPR:8, RXPR:8, POW:14dBm, CRC:ON, IQ:OFF, NET:OFF\r\n",
+                &mut info,
+            );
+            assert_eq!(info.mode.as_deref(), Some("TEST"));
+            assert_eq!(info.region.as_deref(), Some("EU868"));
+            assert_eq!(info.data_rate.as_deref(), Some("SF7 / BW125K"));
+            assert_eq!(info.tx_power.as_deref(), Some("14dBm"));
+
+            let readiness = info.refresh_rf_state("EU868 (863–870 MHz)", true);
+            assert!(
+                readiness.ready,
+                "RF gate should arm from reported +TEST: RFCFG F:868000000; blockers={:?}",
+                readiness.blockers
+            );
+            assert_eq!(info.connection_state, HardwareConnectionState::RFReady);
+
+            // Band mismatch must still stay blocked.
+            let bad = info.refresh_rf_state("US915 (902–928 MHz)", true);
+            assert!(!bad.ready);
         }
     }
 

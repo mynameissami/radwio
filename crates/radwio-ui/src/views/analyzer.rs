@@ -184,33 +184,24 @@ impl AnalyzerView {
                 );
                 ui.add_space(10.0);
 
-                for (lbl, is_events, is_comm) in [
-                    ("Packets", false, false),
-                    ("Event Timeline", true, false),
-                    ("Comm Test & Ping", false, true),
-                ] {
-                    let active = filters.show_events_timeline == is_events
-                        && filters.show_comm_test == is_comm;
-                    let fill = if active { p.bg_selected } else { p.bg_panel };
-                    let stroke_col = if active { p.text_primary } else { p.border };
-                    let text_col = if active {
-                        p.text_primary
-                    } else {
-                        p.text_secondary
-                    };
-                    let btn = egui::Button::new(RichText::new(lbl).size(12.0).color(text_col))
-                        .fill(fill)
-                        .stroke(egui::Stroke::new(1.0, stroke_col))
-                        .corner_radius(6.0);
-                    if ui
-                        .add(btn)
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        filters.show_events_timeline = is_events;
-                        filters.show_comm_test = is_comm;
-                    }
-                }
+                let mut current_tab = if filters.show_comm_test {
+                    2u8
+                } else if filters.show_events_timeline {
+                    1u8
+                } else {
+                    0u8
+                };
+                crate::widgets::tabs(
+                    ui,
+                    &mut current_tab,
+                    &[
+                        (0u8, "Packets"),
+                        (1u8, "Event Timeline"),
+                        (2u8, "Comm Test & Ping"),
+                    ],
+                );
+                filters.show_events_timeline = current_tab == 1;
+                filters.show_comm_test = current_tab == 2;
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let has_filter = !filters.search_query.is_empty()
@@ -231,8 +222,8 @@ impl AnalyzerView {
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut filters.search_query)
-                        .hint_text("Search payload, ID, seq...")
-                        .desired_width(180.0),
+                        .hint_text("Search payload, ID, seq…")
+                        .desired_width(240.0),
                 );
 
                 let mut sorted_nodes: Vec<&Node> = topology.nodes.values().collect();
@@ -256,39 +247,41 @@ impl AnalyzerView {
                     });
 
                 if !filters.show_events_timeline {
+                    let cnt_all = packets.len();
+                    let cnt_deliv = packets
+                        .iter()
+                        .filter(|pk| pk.status == PacketStatus::Delivered)
+                        .count();
+                    let cnt_lost = packets
+                        .iter()
+                        .filter(|pk| pk.status == PacketStatus::Lost)
+                        .count();
+                    let cnt_col = packets
+                        .iter()
+                        .filter(|pk| pk.status == PacketStatus::Collided)
+                        .count();
+                    let cnt_tx = packets
+                        .iter()
+                        .filter(|pk| pk.status == PacketStatus::Transmitting)
+                        .count();
                     ui.add_space(6.0);
-                    for (label, opt) in &[
-                        ("All", None),
-                        ("Delivered", Some(PacketStatus::Delivered)),
-                        ("Lost", Some(PacketStatus::Lost)),
-                        ("Collided", Some(PacketStatus::Collided)),
-                        ("In Flight", Some(PacketStatus::Transmitting)),
-                    ] {
-                        let sel = filters.status_filter == *opt;
-                        let color = if sel {
-                            p.text_primary
-                        } else {
-                            p.text_secondary
-                        };
-                        let resp = ui
-                            .add(
-                                egui::Label::new(
-                                    RichText::new(*label).size(12.5).color(color).strong(),
-                                )
-                                .sense(egui::Sense::click()),
-                            )
-                            .on_hover_cursor(CursorIcon::PointingHand);
-                        if sel {
-                            let r = resp.rect;
-                            ui.painter().line_segment(
-                                [r.left_bottom(), r.right_bottom()],
-                                egui::Stroke::new(2.0, p.accent),
-                            );
-                        }
-                        if resp.clicked() {
-                            filters.status_filter = *opt;
-                        }
-                    }
+                    crate::widgets::segmented(
+                        ui,
+                        &mut filters.status_filter,
+                        &[
+                            (None, format!("All {cnt_all}")),
+                            (
+                                Some(PacketStatus::Delivered),
+                                format!("Delivered {cnt_deliv}"),
+                            ),
+                            (Some(PacketStatus::Lost), format!("Lost {cnt_lost}")),
+                            (Some(PacketStatus::Collided), format!("Collided {cnt_col}")),
+                            (
+                                Some(PacketStatus::Transmitting),
+                                format!("In Flight {cnt_tx}"),
+                            ),
+                        ],
+                    );
                 }
             });
 
@@ -308,55 +301,90 @@ impl AnalyzerView {
                                 DataSource::ImportedMeasurement => "Imported",
                                 DataSource::Inferred => "Inferred",
                             };
-                            status_pill(ui, prov, Status::Accent);
-                            ui.add_space(6.0);
-                            Self::metric_chip(
-                                ui,
-                                "PDR",
-                                &format!("{:.1}%", analytics.packet_stats.delivery_ratio * 100.0),
-                                p.accent_green,
+                            // Plain subtle source label (not styled like a button)
+                            ui.label(
+                                RichText::new(prov)
+                                    .size(11.5)
+                                    .strong()
+                                    .color(p.text_secondary),
                             );
+                            ui.label(RichText::new("│").size(11.5).color(p.border));
+                            let pdr_pct = analytics.packet_stats.delivery_ratio * 100.0;
+                            let pdr_col = if packets.is_empty() {
+                                p.text_secondary
+                            } else if pdr_pct >= 90.0 {
+                                p.ok
+                            } else if pdr_pct >= 75.0 {
+                                p.warn
+                            } else {
+                                p.danger
+                            };
+                            Self::metric_chip(ui, "PDR", &format!("{:.1}%", pdr_pct), pdr_col);
                             Self::metric_chip(
                                 ui,
                                 "Collisions",
                                 &format!("{}", analytics.loss_breakdown.collision),
-                                p.accent_orange,
+                                if analytics.loss_breakdown.collision > 0 {
+                                    p.warn
+                                } else {
+                                    p.text_secondary
+                                },
                             );
                             Self::metric_chip(
                                 ui,
                                 "SNR/Sens Drop",
                                 &format!("{}", analytics.loss_breakdown.sensitivity_or_snr),
-                                p.err,
+                                if analytics.loss_breakdown.sensitivity_or_snr > 0 {
+                                    p.danger
+                                } else {
+                                    p.text_secondary
+                                },
                             );
                             Self::metric_chip(
                                 ui,
                                 "Route/Hop Drop",
                                 &format!("{}", analytics.loss_breakdown.routing_or_hop_limit),
-                                p.warn,
+                                if analytics.loss_breakdown.routing_or_hop_limit > 0 {
+                                    p.warn
+                                } else {
+                                    p.text_secondary
+                                },
                             );
                             Self::metric_chip(
                                 ui,
                                 "Retries",
                                 &format!("{}", analytics.total_retries),
-                                p.accent_blue,
+                                if analytics.total_retries > 0 {
+                                    p.accent
+                                } else {
+                                    p.text_secondary
+                                },
                             );
                             Self::metric_chip(
                                 ui,
                                 "Duplicates",
                                 &format!("{}", analytics.total_duplicates),
-                                p.text_secondary,
+                                if analytics.total_duplicates > 0 {
+                                    p.warn
+                                } else {
+                                    p.text_secondary
+                                },
                             );
                             Self::metric_chip(
                                 ui,
                                 "Relays",
                                 &format!("{}", analytics.total_forwards),
-                                p.accent_purple,
+                                p.text_secondary,
                             );
                             Self::metric_chip(
                                 ui,
                                 "ACKs",
                                 &format!("{}", analytics.ack_received_count),
-                                p.accent_green,
+                                if analytics.ack_received_count > 0 {
+                                    p.ok
+                                } else {
+                                    p.text_secondary
+                                },
                             );
                         });
 
@@ -381,19 +409,40 @@ impl AnalyzerView {
                                                 .color(p.text_disabled),
                                         );
                                         for na in active_nodes {
+                                            let display_name = topology
+                                                .get_node(na.node_id)
+                                                .map(|n| n.name.as_str())
+                                                .unwrap_or("Node");
+                                            // Avoid misleading "TX:0 PDR:0%" on receive-only nodes.
                                             let text = if na.role == NodeRole::Gateway {
-                                                format!("{} RX:{}", na.node_id, na.packets_received)
+                                                format!(
+                                                    "{} RX:{}",
+                                                    display_name, na.packets_received
+                                                )
                                             } else if na.role == NodeRole::Relay {
                                                 format!(
                                                     "{} FWD:{} DC:{:.1}%",
-                                                    na.node_id,
+                                                    display_name,
                                                     na.packets_forwarded,
                                                     na.duty_cycle_pct
+                                                )
+                                            } else if na.packets_sent == 0 {
+                                                format!(
+                                                    "{} RX:{}",
+                                                    display_name, na.packets_received
+                                                )
+                                            } else if na.packets_received > 0 {
+                                                format!(
+                                                    "{} TX:{} RX:{} PDR:{:.0}%",
+                                                    display_name,
+                                                    na.packets_sent,
+                                                    na.packets_received,
+                                                    na.delivery_ratio * 100.0,
                                                 )
                                             } else {
                                                 format!(
                                                     "{} TX:{} PDR:{:.0}%",
-                                                    na.node_id,
+                                                    display_name,
                                                     na.packets_sent,
                                                     na.delivery_ratio * 100.0,
                                                 )
@@ -488,45 +537,59 @@ impl AnalyzerView {
                     .striped(true)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(Column::exact(84.0))
-                    .column(Column::exact(46.0))
-                    .column(Column::exact(68.0))
-                    .column(Column::exact(64.0))
-                    .column(Column::exact(64.0))
-                    .column(Column::exact(38.0))
-                    .column(Column::exact(42.0))
-                    .column(Column::exact(68.0))
-                    .column(Column::exact(96.0))
-                    .column(Column::exact(120.0))
-                    .column(Column::remainder())
+                    .column(Column::exact(84.0)) // ID
+                    .column(Column::exact(48.0)) // Seq
+                    .column(Column::exact(96.0)) // Time (HH:MM:SS.mmm)
+                    .column(Column::exact(108.0)) // Source (unique name)
+                    .column(Column::exact(108.0)) // Dest (unique name)
+                    .column(Column::exact(38.0)) // SF
+                    .column(Column::exact(58.0)) // Hop/R
+                    .column(Column::exact(68.0)) // Airtime
+                    .column(Column::exact(104.0)) // Status
+                    .column(Column::exact(172.0)) // Signal (RSSI + SNR)
+                    .column(Column::remainder()) // Payload / Notes
                     .header(24.0, |mut h| {
-                        for label in &[
-                            "ID",
-                            "Seq",
-                            "Time",
-                            "Source",
-                            "Dest",
-                            "SF",
-                            "Hop/R",
-                            "Airtime",
-                            "Status",
-                            "Signal",
-                            "Payload / Notes",
+                        for (label, tip) in [
+                            ("ID", "Short packet identifier"),
+                            ("Seq", "Sequence number"),
+                            (
+                                "Time",
+                                "Local arrival time (HH:MM:SS.mmm); hover row for raw ms",
+                            ),
+                            ("Source", "Transmitting node"),
+                            ("Dest", "Destination node"),
+                            ("SF", "LoRa spreading factor"),
+                            ("Hop/R", "Hop count / Retransmission attempt"),
+                            ("Airtime", "Computed time-on-air"),
+                            ("Status", "Delivery status"),
+                            ("Signal", "Measured RSSI (dBm) and SNR (dB)"),
+                            ("Payload / Notes", "Decoded payload or loss reason"),
                         ] {
                             h.col(|ui| {
                                 ui.label(
-                                    RichText::new(*label)
+                                    RichText::new(label)
                                         .size(11.5)
                                         .strong()
                                         .color(p.text_secondary),
-                                );
+                                )
+                                .on_hover_text(tip);
                             });
                         }
                     })
                     .body(|mut body| {
                         for pk in filtered.iter().rev() {
                             let is_sel = *selected_packet_id == Some(pk.id);
+                            let fmt_ts = crate::widgets::format_timestamp_ms(pk.created_at_ms);
+                            let src_lbl = topology
+                                .get_node(pk.header.source_id)
+                                .map(|n| n.name.clone())
+                                .unwrap_or_else(|| format!("{}", pk.header.source_id));
+                            let dst_lbl = topology
+                                .get_node(pk.header.destination_id)
+                                .map(|n| n.name.clone())
+                                .unwrap_or_else(|| format!("{}", pk.header.destination_id));
                             body.row(24.0, |mut row| {
+                                row.set_selected(is_sel);
                                 row.col(|ui| {
                                     if ui
                                         .selectable_label(
@@ -554,16 +617,34 @@ impl AnalyzerView {
                                 });
                                 row.col(|ui| {
                                     ui.label(
-                                        RichText::new(format!("{}", pk.created_at_ms))
+                                        RichText::new(&fmt_ts)
                                             .family(egui::FontFamily::Monospace)
                                             .size(11.5),
-                                    );
+                                    )
+                                    .on_hover_text(format!(
+                                        "Raw timestamp: {} ms",
+                                        pk.created_at_ms
+                                    ));
                                 });
                                 row.col(|ui| {
-                                    ui.label(format!("{}", pk.header.source_id));
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&src_lbl).size(11.5))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(format!(
+                                        "{} ({})",
+                                        src_lbl, pk.header.source_id
+                                    ));
                                 });
                                 row.col(|ui| {
-                                    ui.label(format!("{}", pk.header.destination_id));
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&dst_lbl).size(11.5))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(format!(
+                                        "{} ({})",
+                                        dst_lbl, pk.header.destination_id
+                                    ));
                                 });
                                 row.col(|ui| {
                                     ui.label(
@@ -577,16 +658,20 @@ impl AnalyzerView {
                                 });
                                 row.col(|ui| {
                                     let hr = if pk.retry_attempt > 0 {
-                                        format!("{}h/{}r", pk.hop_count, pk.retry_attempt)
+                                        format!("{}h / {}r", pk.hop_count, pk.retry_attempt)
                                     } else {
-                                        format!("{}h", pk.hop_count)
+                                        format!("{} hop", pk.hop_count)
                                     };
                                     ui.label(
                                         RichText::new(hr)
                                             .family(egui::FontFamily::Monospace)
                                             .size(11.0)
                                             .color(p.text_secondary),
-                                    );
+                                    )
+                                    .on_hover_text(format!(
+                                        "{} hop(s), {} retry attempt(s)",
+                                        pk.hop_count, pk.retry_attempt
+                                    ));
                                 });
                                 row.col(|ui| {
                                     ui.label(
@@ -1113,7 +1198,7 @@ impl AnalyzerView {
                             .max_height(100.0)
                             .show(ui, |ui| {
                                 for entry in comm.tx_history.iter().rev().take(20) {
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         ui.label(
                                             RichText::new(format!(
                                                 "[{}] seq={} '{}' -> {}",
@@ -1131,7 +1216,12 @@ impl AnalyzerView {
                                             }),
                                         );
                                         if let Some(ref e) = entry.error {
-                                            ui.label(RichText::new(e).size(11.0).color(p.err));
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(e).size(11.0).color(p.err),
+                                                )
+                                                .wrap(),
+                                            );
                                         }
                                     });
                                 }

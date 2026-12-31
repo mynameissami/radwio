@@ -33,8 +33,9 @@ impl HeroStatTile {
         let val_col = value_color.unwrap_or(p.text_primary);
         let pad = SP_12;
         let target_w = ui.available_width().max(1.0);
-        let inner_w = (target_w - pad * 2.0).max(1.0);
-        let inner_h = (min_height - pad * 2.0).max(0.0);
+        // Subtract stroke + inner margin so outer frame width matches `target_w` precisely across all rows.
+        let inner_w = (target_w - pad * 2.0 - 2.0).max(1.0);
+        let inner_h = (min_height - pad * 2.0 - 2.0).max(0.0);
 
         let resp = Frame::new()
             .fill(p.bg_card)

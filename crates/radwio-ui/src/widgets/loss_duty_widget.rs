@@ -193,18 +193,18 @@ impl LossDutyWidget {
                     );
                     painter.text(
                         Pos2::new(
-                            cap_x.clamp(scale_rect.left() + 40.0, scale_rect.right() - 56.0),
+                            cap_x.clamp(scale_rect.left() + 48.0, scale_rect.right() - 80.0),
                             scale_rect.top() + 2.0,
                         ),
                         Align2::CENTER_TOP,
-                        format!("{cap:.1}%"),
+                        format!("{cap:.1}% cap"),
                         scale_font.clone(),
                         p.text_primary,
                     );
                     painter.text(
                         Pos2::new(scale_rect.right(), scale_rect.top() + 2.0),
                         Align2::RIGHT_TOP,
-                        format!("{full_scale:.2}% max"),
+                        format!("{full_scale:.2}%"),
                         scale_font,
                         p.text_muted,
                     );

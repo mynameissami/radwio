@@ -101,6 +101,7 @@ mod tests {
                     let mut on_primary = false;
                     let mut on_stop = false;
                     let mut on_reset = false;
+                    let mut on_open_experiments = false;
                     TopToolbar::show(
                         ui,
                         &mut playback,
@@ -113,6 +114,7 @@ mod tests {
                         &mut on_primary,
                         &mut on_stop,
                         &mut on_reset,
+                        &mut on_open_experiments,
                         &mut show_left,
                         &mut show_right,
                         &mut show_bottom,
@@ -184,49 +186,58 @@ mod tests {
             });
         });
 
-        fn collect_rects(shape: &egui::epaint::Shape, out: &mut Vec<egui::Rect>) {
+        output.textures_delta.clear();
+
+        fn collect_texts(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
             match shape {
-                egui::epaint::Shape::Rect(r) => out.push(r.rect),
+                egui::epaint::Shape::Text(t) => {
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    out.push((t.galley.job.text.clone(), rect));
+                }
                 egui::epaint::Shape::Vec(items) => {
                     for item in items {
-                        collect_rects(item, out);
+                        collect_texts(item, out);
                     }
                 }
                 _ => {}
             }
         }
 
-        let mut top_chips = Vec::new();
+        let mut top_texts = Vec::new();
         for cs in &output.shapes {
-            let mut rects = Vec::new();
-            collect_rects(&cs.shape, &mut rects);
-            for r in rects {
-                // Right-aligned: pill's center x position must be past 80% screen width,
-                // so both clock & status pills count as "on the right edge" even if one
-                // is visually left of the other in the RTL layout.
-                let pill_center_x = r.left() + r.width() / 2.0;
-                if r.top() >= 0.0
-                    && r.bottom() <= 55.0
-                    && r.height() >= 18.0
-                    && r.height() <= 38.0
-                    && pill_center_x > screen_width * 0.8
-                {
-                    top_chips.push(r);
+            let mut items = Vec::new();
+            collect_texts(&cs.shape, &mut items);
+            for (txt, r) in items {
+                if r.top() >= 0.0 && r.bottom() <= 55.0 {
+                    top_texts.push((txt, r));
                 }
             }
         }
 
-        // Right-aligned Clock pill + Status pill must both sit on the right without expanding across bar
-        assert!(
-            top_chips.len() >= 2,
-            "Expected both clock & status pills on the right edge of TopToolbar, found {:?}",
-            top_chips
-        );
-        for chip in &top_chips {
+        // Right-aligned Clock readout + non-button Status chip must both sit on the right edge without overflowing
+        for expected in ["Offline", "LOCAL 01:37:01"] {
+            let (_, r) = top_texts
+                .iter()
+                .find(|(t, _)| t == expected)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "Expected '{}' in TopToolbar right edge, found {:?}",
+                        expected, top_texts
+                    )
+                });
             assert!(
-                chip.width() < 220.0,
-                "TopToolbar right-edge pill expanded unexpectedly: {:?}",
-                chip
+                r.center().x > screen_width * 0.78 && r.right() <= screen_width + 1.0,
+                "TopToolbar item '{}' misplaced or clipped: {:?} (screen_width={}); all={:?}",
+                expected,
+                r,
+                screen_width,
+                top_texts
+            );
+            assert!(
+                r.width() < 220.0,
+                "TopToolbar right-edge item '{}' expanded unexpectedly: {:?}",
+                expected,
+                r
             );
         }
         output.textures_delta.clear();
@@ -462,8 +473,8 @@ mod tests {
         // Light mode surfaces are bright while text is dark
         assert!(light.bg_base.r() > 200 && light.bg_card.r() > 240);
         assert!(light.text_primary.r() < 40);
-        // Light mode features colorful sky-tinted surfaces without mutating Dark Mode
-        assert_ne!(light.bg_base.b(), light.bg_base.r());
+        // Light Paper palette uses neutral slightly warm-gray surfaces (no lavender tint)
+        assert!(light.bg_base.b().abs_diff(light.bg_base.r()) <= 6);
         assert_eq!(dark.bg_base, egui::Color32::from_rgb(11, 14, 20));
         assert_eq!(dark.series.len(), 6);
         // Verify 3 distinct dark surface levels
@@ -569,6 +580,7 @@ mod tests {
                                 let mut on_primary = false;
                                 let mut on_stop = false;
                                 let mut on_reset = false;
+                                let mut on_open_experiments = false;
                                 TopToolbar::show(
                                     ui,
                                     &mut playback,
@@ -581,6 +593,7 @@ mod tests {
                                     &mut on_primary,
                                     &mut on_stop,
                                     &mut on_reset,
+                                    &mut on_open_experiments,
                                     &mut show_left,
                                     &mut show_right,
                                     &mut show_bottom,
@@ -673,8 +686,8 @@ mod tests {
                     "Simulator",
                     "Settings",
                     "ACTIVE EXPERIMENT",
-                    "Switch Experiment",
-                    "Open Experiments view",
+                    "Star Network Run",
+                    "Active run · Open list",
                 ] {
                     let found = sidebar_texts.iter().find(|(t, _)| t == required);
                     assert!(
@@ -1108,7 +1121,7 @@ mod tests {
         fn collect_texts(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
             match shape {
                 egui::epaint::Shape::Text(t) => {
-                    let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
                     out.push((t.galley.job.text.clone(), rect));
                 }
                 egui::epaint::Shape::Vec(items) => {
@@ -1348,7 +1361,9 @@ mod tests {
             ] {
                 let (_, r) = sim_texts
                     .iter()
-                    .find(|(t, _)| t == btn_lbl)
+                    .find(|(t, _)| {
+                        t == btn_lbl || t == &format!("● {btn_lbl}") || t == &format!("○ {btn_lbl}")
+                    })
                     .unwrap_or_else(|| panic!("missing toolbar button '{btn_lbl}'"));
                 assert!(
                     r.height() <= 22.0,
@@ -1471,12 +1486,16 @@ mod tests {
             "Quick Controls card must be removed (Stop/Reset live in TopToolbar)"
         );
         assert!(
+            !sim_texts.iter().any(|t| t == "Live Packet Stream"),
+            "Live Packet Stream card must be removed from Dashboard (sole home is bottom dock)"
+        );
+        assert!(
             !sim_texts.iter().any(|t| t == "0 lost")
                 || sim_texts.iter().filter(|t| t.as_str() == "0 lost").count() == 1,
             "'0 lost' must appear at most once on the Dashboard"
         );
         assert!(
-            sim_texts.iter().any(|t| t == "1.0%"),
+            sim_texts.iter().any(|t| t == "1.0% cap"),
             "Duty-cycle gauge must label the 1.0% regulatory cap tick"
         );
         assert!(
@@ -1492,6 +1511,251 @@ mod tests {
             !hw_texts.iter().any(|t| t == "Loss & Duty Cycle"),
             "Loss & Duty Cycle is Simulation-only"
         );
+
+        Theme::set_mode(prev_mode);
+    }
+
+    #[test]
+    fn test_hardware_topology_renders_local_and_remote_peer_separately() {
+        use radwio_hardware::SerialPortInfo;
+
+        fn collect_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::epaint::Shape::Text(t) => out.push(t.galley.job.text.clone()),
+                egui::epaint::Shape::Vec(items) => {
+                    for item in items {
+                        collect_texts(item, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_mode = Theme::mode();
+        Theme::set_mode(ThemeMode::Dark);
+
+        let mut topo = NetworkTopology::new(NodeId(1));
+        let mut local_n = Node::new_gateway(1, "Wio-Node-1", (240.0, 250.0));
+        local_n.source_kind = DataSource::Hardware;
+        local_n.status = NodeStatus::Active;
+        local_n.hardware_binding = Some(HardwareNodeBinding {
+            port_path: "/dev/ttyUSB0".to_string(),
+            connection_state_label: "Ready".to_string(),
+            link_observed: true,
+            ..Default::default()
+        });
+        let mut remote_n = Node::new_end_node(2, "Remote-Node-2", (460.0, 250.0));
+        remote_n.source_kind = DataSource::Hardware;
+        remote_n.status = NodeStatus::Active;
+        remote_n.hardware_binding = Some(HardwareNodeBinding {
+            port_path: "Remote RF (separate host)".to_string(),
+            connection_state_label: "Observed via RF".to_string(),
+            link_observed: true,
+            ..Default::default()
+        });
+        topo.nodes.insert(NodeId(1), local_n);
+        topo.nodes.insert(NodeId(2), remote_n);
+        topo.add_configured_link(
+            NodeId(2),
+            NodeId(1),
+            LinkDirection::Unidirectional,
+            LinkRelationship::Observed,
+        );
+
+        let ports = vec![SerialPortInfo {
+            path: "/dev/ttyUSB0".to_string(),
+            name: "ttyUSB0".to_string(),
+            description: "Local Wio-E5".to_string(),
+        }];
+        let info1 = WioE5DeviceInfo {
+            port: Some("/dev/ttyUSB0".to_string()),
+            ..Default::default()
+        };
+        let info2 = WioE5DeviceInfo::default();
+        let link_snap = radwio_analytics::LinkAnalyticsSnapshot::default();
+        let mut topo_state = TopologyUiState::default();
+        let mut sel_node = None;
+        let mut sel_pkt = None;
+        let mut expand = false;
+
+        let raw_input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(1365.0, 840.0),
+            )),
+            ..Default::default()
+        };
+
+        // 1. Dashboard Hardware Interface preview card
+        let ctx_dash = egui::Context::default();
+        let mut dash_out = ctx_dash.run_ui(raw_input(), |ui| {
+            Theme::apply_to_ctx(ui.ctx());
+            egui::CentralPanel::default().show(ui, |ui| {
+                crate::widgets::TopologyCanvasWidget::show(
+                    ui,
+                    &topo,
+                    &HashMap::new(),
+                    0,
+                    false,
+                    true,
+                    false,
+                    &info1,
+                    &info2,
+                    &ports,
+                    264.0,
+                    &mut expand,
+                );
+            });
+        });
+        dash_out.textures_delta.clear();
+        let mut dash_texts = Vec::new();
+        for cs in &dash_out.shapes {
+            collect_texts(&cs.shape, &mut dash_texts);
+        }
+        assert!(
+            dash_texts.iter().any(|t| t == "Local + Remote"),
+            "Dashboard card must show 'Local + Remote'; got {:?}",
+            dash_texts
+        );
+        assert!(dash_texts.iter().any(|t| t == "Wio-Node-1"));
+        assert!(dash_texts.iter().any(|t| t == "Remote-Node-2"));
+        assert!(dash_texts.iter().any(|t| t == "Remote RF"));
+        assert!(dash_texts.iter().any(|t| t == "Observed"));
+
+        // 2. Full Topology tab
+        let ctx_topo = egui::Context::default();
+        let mut topo_out = ctx_topo.run_ui(raw_input(), |ui| {
+            Theme::apply_to_ctx(ui.ctx());
+            egui::CentralPanel::default().show(ui, |ui| {
+                TopologyView::show(
+                    ui,
+                    &mut topo,
+                    &mut topo_state,
+                    &mut sel_node,
+                    &mut sel_pkt,
+                    false,
+                    &HashMap::new(),
+                    &[],
+                    0,
+                    &link_snap,
+                    &[],
+                    &ports,
+                    &[],
+                    true,
+                    false,
+                    &info1,
+                    &info2,
+                );
+            });
+        });
+        topo_out.textures_delta.clear();
+        let mut topo_texts = Vec::new();
+        for cs in &topo_out.shapes {
+            collect_texts(&cs.shape, &mut topo_texts);
+        }
+        assert!(
+            topo_texts.iter().any(|t| t == "1 local · 1 remote"),
+            "Topology header must show '1 local · 1 remote'; got {:?}",
+            topo_texts
+        );
+        assert!(topo_texts.iter().any(|t| t == "Wio-Node-1 · Local USB"));
+        assert!(topo_texts.iter().any(|t| t == "Remote-Node-2 · Remote RF"));
+
+        // 3. Responsive right inspector for Remote RF peer with long binding strings at 1000px & 1365px
+        for win_w in [1000.0_f32, 1365.0_f32] {
+            let mut insp_topo = topo.clone();
+            if let Some(rn) = insp_topo.get_node_mut(NodeId(2)) {
+                if let Some(ref mut hb) = rn.hardware_binding {
+                    hb.capabilities_summary = "Connected on separate PC (LoRa RF link)".to_string();
+                    hb.last_activity_label = Some("RX -74 dBm / 9.5 dB".to_string());
+                }
+            }
+            let ctx_insp = egui::Context::default();
+            let mut panel_rect = egui::Rect::NOTHING;
+            let mut last_insp = None;
+            for _ in 0..2 {
+                let out_insp = ctx_insp.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::Vec2::new(win_w, 720.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        Theme::apply_to_ctx(ui.ctx());
+                        let max_w = (ui.available_width() * 0.40).clamp(260.0, 420.0);
+                        let resp = egui::Panel::right("remote_insp_test")
+                            .frame(
+                                egui::Frame::new()
+                                    .fill(Theme::p().bg_panel)
+                                    .inner_margin(egui::Margin::symmetric(14, 10)),
+                            )
+                            .default_size(320.0_f32.min(max_w))
+                            .min_size(260.0_f32.min(max_w))
+                            .max_size(max_w)
+                            .show(ui, |ui| {
+                                RightInspector::show(
+                                    ui,
+                                    &mut insp_topo,
+                                    Some(NodeId(2)),
+                                    None,
+                                    None,
+                                    &link_snap,
+                                    false,
+                                    &info1,
+                                    &info2,
+                                );
+                            });
+                        panel_rect = resp.response.rect;
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            ui.label("central");
+                        });
+                    },
+                );
+                if let Some(mut prev) = last_insp.replace(out_insp) {
+                    prev.textures_delta.clear();
+                }
+            }
+            let Some(mut out_insp) = last_insp else {
+                panic!("expected inspector output");
+            };
+            out_insp.textures_delta.clear();
+            fn collect_text_rects(
+                shape: &egui::epaint::Shape,
+                out: &mut Vec<(String, egui::Rect)>,
+            ) {
+                match shape {
+                    egui::epaint::Shape::Text(t) => out.push((
+                        t.galley.job.text.clone(),
+                        egui::Rect::from_min_size(t.pos, t.galley.size()),
+                    )),
+                    egui::epaint::Shape::Vec(items) => {
+                        for item in items {
+                            collect_text_rects(item, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut trs = Vec::new();
+            for cs in &out_insp.shapes {
+                collect_text_rects(&cs.shape, &mut trs);
+            }
+            for (txt, rect) in trs {
+                if rect.left() >= panel_rect.left() - 2.0 {
+                    assert!(
+                        rect.right() <= panel_rect.right() + 2.0,
+                        "inspector text '{}' overflowed panel at win_w={}: {:?} vs {:?}",
+                        txt,
+                        win_w,
+                        rect,
+                        panel_rect
+                    );
+                }
+            }
+        }
 
         Theme::set_mode(prev_mode);
     }

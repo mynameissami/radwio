@@ -86,46 +86,67 @@ impl RecentActivityWidget {
                     });
                     ui.add_space(SP_4);
                 }
-            } else if hardware_logs.is_empty() {
-                ui.add_space(SP_12);
-                ui.vertical_centered(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("No hardware activity recorded yet.")
-                                .size(12.0)
-                                .color(p.text_muted),
-                        )
-                        .wrap(),
-                    );
-                });
             } else {
-                for entry in hardware_logs.iter().rev().take(4) {
-                    let dot_col = match entry.direction.as_str() {
-                        "RX" => p.accent_green,
-                        "TX" => p.accent,
-                        "ERR" => p.accent_red,
-                        _ => p.accent_blue,
-                    };
-                    let summary: String = entry.text.trim().chars().take(24).collect();
-                    ui.horizontal(|ui| {
-                        Icons::status_dot(ui, dot_col);
-                        ui.add_space(SP_4);
+                // Show only non-serial system/error events so we don't duplicate Hardware Serial Stream.
+                let sys_events: Vec<&HardwareLogEntry> = hardware_logs
+                    .iter()
+                    .rev()
+                    .filter(|e| e.direction == "SYS" || e.direction == "ERR")
+                    .take(4)
+                    .collect();
+                if sys_events.is_empty() {
+                    ui.add_space(SP_12);
+                    ui.vertical_centered(|ui| {
                         ui.add(
                             egui::Label::new(
-                                RichText::new(summary).size(12.0).color(p.text_primary),
+                                RichText::new("No system or error events yet.")
+                                    .size(12.0)
+                                    .color(p.text_muted),
                             )
-                            .truncate(),
+                            .wrap(),
                         );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(entry.timestamp.format("%H:%M:%S").to_string())
-                                    .size(11.0)
-                                    .family(egui::FontFamily::Monospace)
-                                    .color(p.text_disabled),
+                    });
+                } else {
+                    for entry in sys_events {
+                        let dot_col = if entry.direction == "ERR" {
+                            p.danger
+                        } else {
+                            p.accent
+                        };
+                        let full_text = entry.text.trim();
+                        ui.horizontal(|ui| {
+                            Icons::status_dot(ui, dot_col);
+                            ui.add_space(SP_4);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(
+                                            entry.timestamp.format("%H:%M:%S").to_string(),
+                                        )
+                                        .size(11.0)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(p.text_disabled),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(full_text)
+                                                        .size(12.0)
+                                                        .color(p.text_primary),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(full_text);
+                                        },
+                                    );
+                                },
                             );
                         });
-                    });
-                    ui.add_space(SP_4);
+                        ui.add_space(SP_4);
+                    }
                 }
             }
         });

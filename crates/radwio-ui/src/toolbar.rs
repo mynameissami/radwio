@@ -3,7 +3,8 @@
 
 use crate::icons::{self, Icons};
 use crate::theme::Theme;
-use egui::{Align, CursorIcon, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use crate::widgets::{status_chip, Status};
+use egui::{Align, CursorIcon, Layout, RichText, Sense, Stroke, Ui, Vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -27,6 +28,7 @@ impl TopToolbar {
         on_primary_action: &mut bool,
         on_stop: &mut bool,
         on_reset: &mut bool,
+        on_open_experiments: &mut bool,
         show_left_panel: &mut bool,
         show_right_panel: &mut bool,
         show_bottom_panel: &mut bool,
@@ -88,97 +90,91 @@ impl TopToolbar {
                 if Self::secondary_cta(ui, icons::RESET, "Reset", has_sim_activity) {
                     *on_reset = true;
                 }
-            } else {
-                let label = if hardware_connected {
-                    "Disconnect"
-                } else {
-                    "Connect"
-                };
-                if Self::primary_cta(
-                    ui,
-                    icons::PLUG,
-                    label,
-                    hardware_connected || can_connect_hardware,
-                ) {
+            } else if hardware_connected {
+                if Self::danger_cta(ui, icons::PLUG, "Disconnect", true) {
                     *on_primary_action = true;
+                }
+            } else if Self::primary_cta(ui, icons::PLUG, "Connect", can_connect_hardware) {
+                *on_primary_action = true;
+            }
+
+            // 4. Active Experiment selector dropdown (clearly interactive with chevron & hover state)
+            if *is_simulation_mode && !active_experiment.trim().is_empty() {
+                ui.add_space(8.0);
+                let btn = egui::Button::new(
+                    RichText::new(format!("{active_experiment}  {}", icons::CARET_DOWN))
+                        .size(12.0)
+                        .color(p.text_primary),
+                )
+                .wrap_mode(egui::TextWrapMode::Extend)
+                .fill(p.bg_raised)
+                .stroke(Stroke::new(1.0, p.border))
+                .corner_radius(6);
+                if ui
+                    .add(btn)
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Switch active experiment")
+                    .clicked()
+                {
+                    *on_open_experiments = true;
                 }
             }
 
-            // 4. Active Experiment context shown right in header (Simulation Mode)
-            if *is_simulation_mode && !active_experiment.trim().is_empty() {
-                ui.add_space(8.0);
-                egui::Frame::new()
-                    .fill(p.bg_raised)
-                    .corner_radius(4)
-                    .inner_margin(Margin::symmetric(8, 3))
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(active_experiment)
-                                    .size(12.0)
-                                    .color(p.text_secondary),
-                            )
-                            .truncate(),
-                        );
-                    });
-            }
-
-            // 5. Right side: status badge, clock pill, and layout panel toggles with tooltips
+            // 5. Right side: non-button status chip, clock readout, theme toggle, and layout panel toggles
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (status_text, dot_col) = if *is_simulation_mode {
+                let (status_text, status_kind) = if *is_simulation_mode {
                     if *playback == PlaybackState::Running {
-                        ("Running", p.accent)
+                        ("Running", Status::Accent)
                     } else {
-                        ("Ready", p.ok)
+                        ("Ready", Status::Ok)
                     }
                 } else if hardware_connected {
-                    ("Connected", p.ok)
+                    ("Connected", Status::Ok)
                 } else {
-                    ("Offline", p.text_muted)
+                    ("Offline", Status::Neutral)
                 };
 
-                // Status indicator (non-interactive tint, no heavy button outline)
-                egui::Frame::new()
-                    .fill(p.bg_raised)
-                    .corner_radius(6)
-                    .inner_margin(Margin::symmetric(10, 5))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(status_text)
-                                .size(12.0)
-                                .strong()
-                                .color(p.text_primary),
-                        );
-                        ui.add_space(4.0);
-                        Icons::status_dot(ui, dot_col);
-                    });
-
-                ui.add_space(6.0);
-
-                // Clock readout (sole home for VIRT / LOCAL clock)
-                egui::Frame::new()
-                    .fill(p.bg_raised)
-                    .corner_radius(6)
-                    .inner_margin(Margin::symmetric(10, 5))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(clock_str)
-                                .family(egui::FontFamily::Monospace)
-                                .size(12.0)
-                                .color(p.text_primary),
-                        );
-                        ui.add_space(4.0);
-                        Icons::show(ui, icons::CLOCK, icons::SIZE_SM, p.text_secondary);
-                    });
+                status_chip(ui, status_text, status_kind);
 
                 ui.add_space(10.0);
+
+                // Clock readout (sole home for VIRT / LOCAL clock)
+                ui.label(
+                    RichText::new(clock_str)
+                        .family(egui::FontFamily::Monospace)
+                        .size(12.0)
+                        .color(p.text_secondary),
+                );
+                ui.add_space(4.0);
+                Icons::show(ui, icons::CLOCK, icons::SIZE_SM, p.text_secondary);
+
+                ui.add_space(10.0);
+
+                // Quick theme cycle button (Dark -> Light -> System)
+                let (theme_icon, theme_tip) = match Theme::mode() {
+                    crate::theme::ThemeMode::Dark => (
+                        icons::MOON,
+                        "Theme: Dark Instrument (click to switch to Light Paper)",
+                    ),
+                    crate::theme::ThemeMode::Light => {
+                        (icons::SUN, "Theme: Light Paper (click to switch to System)")
+                    }
+                    crate::theme::ThemeMode::System => (
+                        icons::MONITOR,
+                        "Theme: System (click to switch to Dark Instrument)",
+                    ),
+                };
+                Self::panel_toggle_btn(ui, theme_icon, false, theme_tip, || {
+                    Theme::set_mode(Theme::mode().cycle());
+                });
+                ui.add_space(4.0);
 
                 // Panel visibility toggles (visual L→R: left sidebar, right inspector, bottom panel)
                 Self::panel_toggle_btn(
                     ui,
                     icons::PANEL_BOTTOM,
                     *show_bottom_panel,
-                    "Toggle Bottom Activity Panel",
+                    "Toggle bottom panel",
                     || *show_bottom_panel = !*show_bottom_panel,
                 );
                 ui.add_space(4.0);
@@ -186,7 +182,7 @@ impl TopToolbar {
                     ui,
                     icons::PANEL_RIGHT,
                     *show_right_panel,
-                    "Toggle Right Inspector Panel",
+                    "Toggle inspector",
                     || *show_right_panel = !*show_right_panel,
                 );
                 ui.add_space(4.0);
@@ -194,7 +190,7 @@ impl TopToolbar {
                     ui,
                     icons::SIDEBAR_LEFT,
                     *show_left_panel,
-                    "Toggle Left Navigation Sidebar",
+                    "Toggle sidebar",
                     || *show_left_panel = !*show_left_panel,
                 );
             });
@@ -206,11 +202,37 @@ impl TopToolbar {
         let text = RichText::new(format!("{glyph}  {label}"))
             .size(12.5)
             .strong()
-            .color(if enabled { p.bg_base } else { p.text_muted });
+            .color(if enabled { p.on_accent } else { p.text_muted });
         let btn = egui::Button::new(text)
             .wrap_mode(egui::TextWrapMode::Extend)
             .fill(if enabled { p.accent } else { p.bg_raised })
             .stroke(Stroke::new(1.0, if enabled { p.accent } else { p.border }))
+            .corner_radius(6)
+            .min_size(Vec2::new(82.0, 28.0));
+        let mut resp = ui.add_enabled(enabled, btn);
+        if enabled {
+            resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+        }
+        resp.clicked()
+    }
+
+    fn danger_cta(ui: &mut Ui, glyph: &str, label: &str, enabled: bool) -> bool {
+        let p = Theme::p();
+        let text = RichText::new(format!("{glyph}  {label}"))
+            .size(12.5)
+            .strong()
+            .color(if enabled { p.danger } else { p.text_muted });
+        let btn = egui::Button::new(text)
+            .wrap_mode(egui::TextWrapMode::Extend)
+            .fill(if enabled { p.status_err_bg } else { p.bg_card })
+            .stroke(Stroke::new(
+                1.0,
+                if enabled {
+                    p.status_err_border
+                } else {
+                    p.border_subtle
+                },
+            ))
             .corner_radius(6)
             .min_size(Vec2::new(82.0, 28.0));
         let mut resp = ui.add_enabled(enabled, btn);

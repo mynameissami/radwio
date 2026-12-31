@@ -84,8 +84,8 @@ impl ViewportTransform {
         }
 
         let bounds = Rect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y));
-        let world_w = (bounds.width() + 90.0).max(160.0);
-        let world_h = (bounds.height() + 90.0).max(160.0);
+        let world_w = (bounds.width() + 60.0).max(160.0);
+        let world_h = (bounds.height() + 60.0).max(160.0);
         let avail_w = (canvas_size.x - padding * 2.0).max(60.0);
         let avail_h = (canvas_size.y - padding * 2.0).max(60.0);
 
@@ -227,6 +227,9 @@ pub struct TopologyUiState {
     pub new_hw_port: String,
     pub new_hw_label: String,
     pub new_hw_role: NodeRole,
+    pub new_remote_label: String,
+    pub new_remote_id: u32,
+    pub new_remote_role: NodeRole,
     pub link_create_source: Option<NodeId>,
     pub link_create_dest: Option<NodeId>,
     pub link_create_dir: LinkDirection,
@@ -248,6 +251,9 @@ impl Default for TopologyUiState {
             new_hw_port: String::new(),
             new_hw_label: String::new(),
             new_hw_role: NodeRole::EndNode,
+            new_remote_label: String::new(),
+            new_remote_id: 2,
+            new_remote_role: NodeRole::EndNode,
             link_create_source: None,
             link_create_dest: None,
             link_create_dir: LinkDirection::Bidirectional,

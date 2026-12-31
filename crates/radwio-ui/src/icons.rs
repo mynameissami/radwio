@@ -49,6 +49,9 @@ pub const ARROW_UP: &str = ph::ARROW_UP;
 pub const ARROW_DOWN: &str = ph::ARROW_DOWN;
 pub const USB: &str = ph::USB;
 pub const CHART: &str = ph::CHART_LINE;
+pub const SUN: &str = ph::SUN;
+pub const MOON: &str = ph::MOON;
+pub const MONITOR: &str = ph::MONITOR;
 
 pub struct Icons;
 
